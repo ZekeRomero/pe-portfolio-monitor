@@ -4,8 +4,9 @@
 fund: Example Growth Partners Fund I (fictional)
 unit: USD thousands
 
-# Month the report is "as of". Pinned so the example output is reproducible;
-# remove it (or pass --as-of) to measure staleness against today's date.
+# Month the report is "as of". Rows after this month are ignored, and data
+# staleness is measured against it. Pinned so the example output is
+# reproducible; remove it (or pass --as-of) to use today's date.
 as_of: "2026-11"
 
 # Thresholds applied to every company unless overridden below.
@@ -16,7 +17,7 @@ defaults:
     ebitda_miss_months: 3          # ...for this many consecutive months
     covenant_headroom_pct: 0.15    # warn when EBITDA headroom is under this
     margin_compression_pts: 0.02   # LTM margin down more than 2 points YoY
-    min_cash_runway_months: 6      # only tested when EBITDA is negative
+    min_cash_runway_months: 6      # tested when cash is falling or EBITDA shows a burn
     stale_after_months: 2          # allowed lag between latest data and as_of
 
 companies:

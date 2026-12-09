@@ -10,6 +10,7 @@ from pe_monitor.lbo.engine import (
     YearResult,
     build_sources_and_uses,
     project,
+    shortfall_cause,
 )
 from pe_monitor.lbo.models import Deal, validate_deal
 from pe_monitor.lbo.returns import Bridge, Returns, compute_returns, value_creation_bridge
@@ -31,18 +32,33 @@ class LboResult:
 
 
 def model_warnings(deal: Deal, years: tuple[YearResult, ...], returns: Returns) -> tuple[str, ...]:
-    """Describe results that are arithmetically valid but financially broken."""
+    """Describe results that are arithmetically valid but need a reader's attention.
+
+    A year that needed outside cash is reported with its actual cause (negative
+    free cash flow, amortisation that cash flow did not cover, or both), taken
+    from that year's figures by :func:`pe_monitor.lbo.engine.shortfall_cause`.
+    A year in which cash would have gone below zero never reaches this point:
+    :func:`project` raises ``FundingShortfall`` instead.
+    """
     warnings = []
     for year in years:
-        if year.closing_cash < -BALANCE_TOLERANCE:
+        cause = shortfall_cause(
+            year.free_cash_flow, year.mandatory_amortisation, year.ebitda, year.interest
+        )
+        if year.revolver_draw > BALANCE_TOLERANCE and year.revolver is not None:
             warnings.append(
-                f"Year {year.year}: cash is negative ({year.closing_cash:,.1f}). Cash flow did "
-                f"not cover mandatory amortisation and the model has no revolver."
+                f"Year {year.year}: revolver drawn by {year.revolver_draw:,.1f} (balance "
+                f"{year.revolver.closing:,.1f} of a {year.revolver.commitment:,.1f} "
+                f"commitment) because {cause}."
             )
-        elif year.closing_cash < deal.minimum_cash - BALANCE_TOLERANCE:
+        if year.closing_cash < deal.minimum_cash - BALANCE_TOLERANCE:
+            facility = (
+                "the deal has no revolver" if year.revolver is None
+                else "the revolver is fully drawn"
+            )
             warnings.append(
                 f"Year {year.year}: cash of {year.closing_cash:,.1f} is below the minimum "
-                f"balance of {deal.minimum_cash:,.1f}."
+                f"balance of {deal.minimum_cash:,.1f} because {cause}, and {facility}."
             )
     if returns.exit_equity <= 0:
         warnings.append(

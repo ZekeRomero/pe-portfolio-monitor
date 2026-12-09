@@ -65,6 +65,21 @@ class Series:
     def has(self, column: str) -> bool:
         return column in self.columns
 
+    def through(self, period: Period) -> Series | None:
+        """The rows up to and including ``period``; ``None`` if there are none.
+
+        Used to make a report point-in-time: nothing after the as-of month may
+        reach any metric.
+        """
+        keep = sum(1 for own in self.periods if own <= period)
+        if keep == 0:
+            return None
+        if keep == len(self.periods):
+            return self
+        return Series(
+            self.periods[:keep], {name: values[:keep] for name, values in self.columns.items()}
+        )
+
     def index_of(self, period: Period) -> int | None:
         """Row index of ``period``; relies on the periods being consecutive."""
         offset = period.months_since(self.periods[0])

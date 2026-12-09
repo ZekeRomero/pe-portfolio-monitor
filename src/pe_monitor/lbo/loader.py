@@ -9,9 +9,20 @@ from typing import Any
 import yaml
 
 from pe_monitor.errors import InputError
-from pe_monitor.lbo.models import Deal, SensitivitySpec, Tranche, validate_deal
+from pe_monitor.lbo.models import Deal, Revolver, SensitivitySpec, Tranche, validate_deal
 
-_TOP_KEYS = {"name", "unit", "entry", "debt", "operations", "exit", "cash_sweep_pct", "sensitivity"}
+_TOP_KEYS = {
+    "name",
+    "unit",
+    "entry",
+    "debt",
+    "revolver",
+    "operations",
+    "exit",
+    "cash_sweep_pct",
+    "sensitivity",
+}
+_REVOLVER_KEYS = {"commitment", "interest_rate", "undrawn_fee_pct"}
 _ENTRY_KEYS = {
     "ltm_revenue",
     "ltm_ebitda",
@@ -86,6 +97,7 @@ def parse_deal(raw: Any) -> Deal:
         financing_fee_pct=_number(entry.get("financing_fee_pct", 0.0), "entry: financing_fee_pct"),
         minimum_cash=_number(entry.get("minimum_cash", 0.0), "entry: minimum_cash"),
         tranches=_parse_tranches(top["debt"], ltm_ebitda),
+        revolver=_parse_revolver(top.get("revolver")),
         revenue_growth=_by_year(operations["revenue_growth"], "revenue_growth", holding_period),
         ebitda_margin=_by_year(operations["ebitda_margin"], "ebitda_margin", holding_period),
         capex_pct=_by_year(operations["capex_pct_revenue"], "capex_pct_revenue", holding_period),
@@ -165,6 +177,18 @@ def _parse_tranches(raw: Any, ltm_ebitda: float) -> tuple[Tranche, ...]:
             )
         )
     return tuple(tranches)
+
+
+def _parse_revolver(raw: Any) -> Revolver | None:
+    """The optional ``revolver`` section; leaving it out means no facility."""
+    if raw is None:
+        return None
+    entry = _section(raw, "revolver", _REVOLVER_KEYS, required=("commitment", "interest_rate"))
+    return Revolver(
+        commitment=_number(entry["commitment"], "revolver: commitment"),
+        interest_rate=_number(entry["interest_rate"], "revolver: interest_rate"),
+        undrawn_fee_pct=_number(entry.get("undrawn_fee_pct", 0.0), "revolver: undrawn_fee_pct"),
+    )
 
 
 def _parse_sensitivity(raw: Any) -> SensitivitySpec:

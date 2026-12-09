@@ -1,6 +1,7 @@
 """CLI behaviour, and the shipped examples as a regression check."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -86,8 +87,41 @@ def test_example_deal_base_case():
     funding = result.sources_and_uses
     assert funding.sponsor_equity == pytest.approx(397.0)
     assert funding.total_sources == pytest.approx(funding.total_uses)
+    # Year 1 by hand: EBITDA 86.92, D&A 14.84, interest 40.4 on the term debt plus
+    # the 0.30 undrawn fee (0.5% of the 60 revolver), tax 7.845, FCF 23.255.
+    assert result.years[0].interest == pytest.approx(40.70)
+    assert result.years[0].free_cash_flow == pytest.approx(23.255)
+    assert result.returns.moic == pytest.approx(2.2354, abs=1e-4)
+    assert result.returns.irr == pytest.approx(0.1745, abs=1e-4)
+    assert result.returns.breakeven_exit_multiple == pytest.approx(5.6741, abs=1e-4)
+    assert all(year.revolver.closing == 0.0 for year in result.years)  # never drawn
+    assert result.warnings == ()
+
+
+def test_example_deal_without_its_revolver_matches_the_original_base_case():
+    # The figures the example produced before it had a revolver. The only
+    # difference in the shipped file is the undrawn fee.
+    result = run_lbo(replace(load_deal(EXAMPLES / "deal.yaml"), revolver=None))
     # Year 1 by hand: EBITDA 86.92, D&A 14.84, interest 40.4, tax 7.92, FCF 23.48.
     assert result.years[0].free_cash_flow == pytest.approx(23.48)
     assert result.returns.moic == pytest.approx(2.2386, abs=1e-4)
     assert result.returns.irr == pytest.approx(0.1749, abs=1e-4)
     assert result.warnings == ()
+
+
+def test_example_deal_near_total_loss_has_an_irr():
+    # Reviewer's case: one-year hold sold at 4.70x leaves the sponsor about half a
+    # percent of its money. That is an IRR just above -100%, not "n/a".
+    deal = replace(load_deal(EXAMPLES / "deal.yaml"), holding_period=1, exit_multiple=4.70)
+    returns = run_lbo(deal).returns
+    assert 0 < returns.moic < 0.01
+    assert returns.irr == pytest.approx(returns.moic - 1)
+
+
+def test_as_of_makes_the_example_report_point_in_time(tmp_path, capsys):
+    out = tmp_path / "out"
+    assert main(["monitor", str(EXAMPLES / "portfolio"), "-o", str(out),
+                 "--as-of", "2025-12"]) == 0
+    data = json.loads((out / "monitoring_report.json").read_text())
+    assert all(item["metrics"]["period"] <= "2025-12" for item in data["companies"])
+    assert "after 2025-12" in capsys.readouterr().out

@@ -9,15 +9,23 @@ from dataclasses import dataclass
 from pe_monitor.monitoring.flags import SEVERITY_ORDER, Flag, Severity
 from pe_monitor.monitoring.metrics import CompanyMetrics
 from pe_monitor.monitoring.models import Company
+from pe_monitor.periods import Period
 
 
 @dataclass(frozen=True)
 class CompanyResult:
-    """A company with its computed metrics and the flags that fired."""
+    """A company with its computed metrics and the flags that fired.
+
+    ``months_excluded`` counts the rows of actuals later than the as-of month
+    that were left out, and ``excluded_from``/``excluded_to`` give their range.
+    """
 
     company: Company
     metrics: CompanyMetrics
     flags: tuple[Flag, ...]
+    months_excluded: int = 0
+    excluded_from: Period | None = None
+    excluded_to: Period | None = None
 
 
 @dataclass(frozen=True)
@@ -40,6 +48,11 @@ class Rollup:
     ownership first (the fund's look-through share). Companies with under
     twelve months of data have no LTM figure and are listed in
     ``excluded_from_totals`` instead of being counted as zero.
+
+    Each company's LTM ends at its own latest month on or before the as-of
+    month, so the totals can add twelve-month windows that end in different
+    months. That is a simplification: the sum is not the portfolio's LTM for
+    any single period end.
     """
 
     total_ltm_revenue: float

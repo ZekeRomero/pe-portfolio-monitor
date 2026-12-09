@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 
 from conftest import make_deal
-from pe_monitor.errors import InputError
+from pe_monitor.errors import FundingShortfall, InputError
 from pe_monitor.lbo.engine import (
     allocate_sweep,
     build_sources_and_uses,
@@ -14,7 +14,7 @@ from pe_monitor.lbo.engine import (
     project,
 )
 from pe_monitor.lbo.model import run_lbo
-from pe_monitor.lbo.models import SensitivitySpec, Tranche, validate_deal
+from pe_monitor.lbo.models import Revolver, SensitivitySpec, Tranche, validate_deal
 from pe_monitor.lbo.sensitivity import axis
 
 
@@ -275,10 +275,14 @@ def test_cash_shortfall_is_reported_not_hidden():
         ltm_ebitda=10.0, ebitda_margin=(0.1,) * 5,
         tranches=(Tranche("Loan", 50.0, 0.20, 0.20, True, 1),),
     )
-    result = run_lbo(deal)
     # Year 1: EBITDA 10 - interest 10 = 0 of cash flow against 10 of amortisation.
-    assert result.years[0].closing_cash == pytest.approx(-10.0)
-    assert "Year 1: cash is negative" in result.warnings[0]
+    # Nothing can fund the 10, so the model stops instead of showing cash of -10.
+    with pytest.raises(FundingShortfall, match="funding shortfall in year 1") as excinfo:
+        run_lbo(deal)
+    assert "so 10.0 is unfunded" in str(excinfo.value)
+    assert "free cash flow of 0.0 does not cover mandatory amortisation of 10.0" in str(
+        excinfo.value
+    )
 
 
 def test_clean_deal_has_no_warnings():
@@ -290,7 +294,8 @@ def test_clean_deal_has_no_warnings():
 
 def _bridge_sum(bridge):
     return (
-        bridge.ebitda_growth + bridge.multiple_expansion + bridge.net_debt_reduction + bridge.fees
+        bridge.revenue_growth + bridge.margin_expansion + bridge.multiple_expansion
+        + bridge.net_debt_reduction + bridge.fees
     )
 
 
@@ -322,7 +327,9 @@ def test_bridge_components_by_hand():
         {"transaction_fee_pct": 0.02, "financing_fee_pct": 0.03, "minimum_cash": 15.0},
         {"revenue_growth": (0.08, 0.06, 0.04), "ebitda_margin": (0.21, 0.22, 0.23),
          "tax_rate": 0.25, "da_pct": (0.03,) * 3, "capex_pct": (0.03,) * 3,
-         "nwc_pct": (0.1,) * 3, "exit_multiple": 9.0, "transaction_fee_pct": 0.015},
+         "nwc_pct": (0.1,) * 3, "exit_multiple": 9.0, "transaction_fee_pct": 0.015,
+         # Year 1 cash flow of 28.4 is 1.6 short of the 30 of amortisation.
+         "revolver": Revolver(commitment=10.0, interest_rate=0.09)},
         {"exit_multiple": 3.0},  # underwater: identity holds on unfloored equity
     ],
 )
@@ -431,3 +438,116 @@ def test_validation_errors(overrides, message):
 def test_longer_year_lists_are_accepted():
     deal = two_tranche_deal(revenue_growth=(0.0,) * 10)
     assert len(run_lbo(deal).years) == 3
+
+
+# --- review fixes: returns close to a total loss ----------------------------
+
+
+def test_near_total_loss_reports_its_true_irr():
+    # One year: interest 30 + 24 = 54, cash flow 46, amortisation 30, sweep 16.
+    # Net debt 454; sold at 4.55x = 455, so equity is 1.0 on 300 invested.
+    result = run_lbo(two_tranche_deal(holding_period=1, exit_multiple=4.55))
+    assert result.returns.exit_equity == pytest.approx(1.0)
+    assert result.returns.moic == pytest.approx(1 / 300)
+    assert result.returns.irr == pytest.approx(1 / 300 - 1)  # -99.67%, not n/a and not -100%
+
+
+def test_irr_is_the_closed_form_of_moic():
+    result = run_lbo(two_tranche_deal(exit_multiple=9.0))
+    assert result.returns.irr == pytest.approx(result.returns.moic ** (1 / 3) - 1, abs=1e-14)
+
+
+# --- review fixes: cash can no longer go negative ---------------------------
+
+
+def test_unfundable_amortisation_is_a_funding_shortfall_not_a_free_overdraft():
+    # 100% amortisation in year 1: 300 due against 46 of cash flow.
+    deal = two_tranche_deal(
+        tranches=(Tranche("Junior", 200.0, 0.12, 0.0, True, 2),
+                  Tranche("Senior", 300.0, 0.10, 1.0, True, 1)),
+    )
+    with pytest.raises(InputError, match="funding shortfall") as excinfo:
+        run_lbo(deal)
+    assert "mandatory amortisation of 300.0" in str(excinfo.value)
+
+
+def test_shortfall_from_operating_losses_is_not_blamed_on_amortisation():
+    # No debt at all; EBITDA of -5 a year with no cash to absorb it.
+    with pytest.raises(InputError, match="funding shortfall") as excinfo:
+        run_lbo(make_deal(ebitda_margin=(-0.05,) * 5))
+    message = str(excinfo.value)
+    assert "free cash flow is negative" in message
+    assert "amortisation" not in message
+
+
+def test_sensitivity_cell_that_cannot_be_funded_is_none_not_a_number():
+    # Senior amortises 45 a year. The base case has 46 of cash flow in year 1,
+    # which covers it; a -10% growth shift cuts EBITDA to 90 and cash flow to
+    # 36, so that row cannot be funded and shows n/a instead of a return.
+    deal = two_tranche_deal(
+        tranches=(Tranche("Junior", 200.0, 0.12, 0.0, True, 2),
+                  Tranche("Senior", 300.0, 0.10, 0.15, True, 1)),
+        sensitivity=SensitivitySpec(revenue_growth_step=0.10, steps_each_side=1),
+    )
+    table = run_lbo(deal).sensitivities[1]
+    assert table.row_values[0] == pytest.approx(-0.10)
+    assert table.irr[0] == (None, None, None)
+    assert all(cell is not None for cell in table.irr[1])
+
+
+# --- review additions: break-even exit multiple and the five-part bridge ----
+
+
+def test_breakeven_exit_multiple_by_hand():
+    # Equity invested 300, net debt at exit 347.74, exit EBITDA 100:
+    # (300 + 347.74) / 100 = 6.4774x.
+    result = run_lbo(two_tranche_deal())
+    assert result.returns.breakeven_exit_multiple == pytest.approx(6.4774)
+    at_breakeven = run_lbo(two_tranche_deal(exit_multiple=result.returns.breakeven_exit_multiple))
+    assert at_breakeven.returns.moic == pytest.approx(1.0)
+    assert at_breakeven.returns.irr == pytest.approx(0.0, abs=1e-12)
+    assert run_lbo(two_tranche_deal(exit_multiple=6.40)).returns.moic < 1.0
+
+
+def test_breakeven_exit_multiple_does_not_depend_on_the_exit_multiple():
+    low, high = run_lbo(two_tranche_deal(exit_multiple=5.0)), run_lbo(two_tranche_deal())
+    assert low.returns.breakeven_exit_multiple == high.returns.breakeven_exit_multiple
+
+
+def test_breakeven_exit_multiple_undefined_without_positive_exit_ebitda():
+    deal = make_deal(ebitda_margin=(0.2, 0.0), holding_period=2)
+    assert run_lbo(deal).returns.breakeven_exit_multiple is None
+
+
+def test_bridge_splits_ebitda_growth_into_revenue_and_margin_by_hand():
+    # Revenue 100 -> 121 (10% a year for two years); margin 20% -> 25%;
+    # EBITDA 20 -> 30.25; bought at 10x, sold at 12x; all equity.
+    deal = make_deal(holding_period=2, revenue_growth=(0.10, 0.10),
+                     ebitda_margin=(0.20, 0.25), exit_multiple=12.0)
+    bridge = run_lbo(deal).bridge
+    assert bridge.revenue_growth == pytest.approx(21 * 0.20 * 10)        # 42.0
+    assert bridge.margin_expansion == pytest.approx(0.05 * 121 * 10)     # 60.5, incl. cross term
+    assert bridge.ebitda_growth == pytest.approx(10.25 * 10)             # their sum
+    assert bridge.multiple_expansion == pytest.approx(2 * 30.25)         # 60.5
+    assert bridge.net_debt_reduction == pytest.approx(22 + 30.25)        # cash built up
+    assert bridge.fees == 0.0
+    assert bridge.total_gain == pytest.approx(215.25)
+    assert _bridge_sum(bridge) == pytest.approx(bridge.total_gain, abs=1e-9)
+    assert bridge.shares_meaningful
+
+
+def test_bridge_margin_decline_is_negative_and_revenue_growth_unaffected():
+    deal = make_deal(holding_period=1, revenue_growth=(0.10,), ebitda_margin=(0.15,))
+    bridge = run_lbo(deal).bridge
+    assert bridge.revenue_growth == pytest.approx(10 * 0.20 * 10)     # +20
+    assert bridge.margin_expansion == pytest.approx(-0.05 * 110 * 10)  # -55
+    assert bridge.ebitda_growth == pytest.approx((16.5 - 20) * 10)
+
+
+def test_bridge_shares_are_flagged_as_meaningless_for_a_loss_or_a_tiny_gain():
+    assert not run_lbo(two_tranche_deal(exit_multiple=3.0)).bridge.shares_meaningful
+    # 6.48x against a break-even of 6.4774x: a gain of 0.26 on 300 invested.
+    tiny = run_lbo(two_tranche_deal(exit_multiple=6.48)).bridge
+    assert tiny.total_gain == pytest.approx(0.26)
+    assert not tiny.shares_meaningful
+    assert run_lbo(two_tranche_deal()).bridge.shares_meaningful

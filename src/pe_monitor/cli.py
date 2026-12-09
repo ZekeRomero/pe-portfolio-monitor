@@ -36,7 +36,8 @@ def build_parser() -> argparse.ArgumentParser:
     monitor.add_argument(
         "--as-of",
         metavar="YYYY-MM",
-        help="month the report is as of (default: as_of in portfolio.yaml, else this month)",
+        help="month the report is as of; data for later months is ignored "
+        "(default: as_of in portfolio.yaml, else this month)",
     )
 
     lbo = commands.add_parser("lbo", help="run the LBO model on a deal file")

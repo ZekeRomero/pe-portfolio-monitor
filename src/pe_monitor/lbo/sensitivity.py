@@ -18,7 +18,8 @@ MULTIPLE, GROWTH_SHIFT = "multiple", "growth_shift"
 @dataclass(frozen=True)
 class SensitivityTable:
     """IRR and MOIC over a grid. A cell is ``None`` where the deal does not work
-    (for example an entry multiple so low that the debt exceeds the price)."""
+    (for example an entry multiple so low that the debt exceeds the price, or
+    a case whose cash shortfall the revolver cannot fund)."""
 
     title: str
     row_label: str

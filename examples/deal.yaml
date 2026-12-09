@@ -27,7 +27,17 @@ debt:
     cash_sweep: false           # bullet: non-call, repaid at exit
     seniority: 2
 
-cash_sweep_pct: 1.0             # share of excess cash used to prepay debt
+# Optional. Undrawn at close; drawn automatically in any year that would end
+# below minimum_cash, and repaid from excess cash before the sweep below.
+# Interest and the undrawn fee are charged on opening balances. In this base
+# case it is never drawn, so its only effect is the fee of 0.30 a year.
+revolver:
+  commitment: 60.0
+  interest_rate: 0.08
+  undrawn_fee_pct: 0.005        # on the unused commitment
+
+cash_sweep_pct: 1.0             # share of excess cash left after repaying the revolver
+                                # that prepays the term debt
 
 operations:                     # a list gives one value per year; a number applies to all
   revenue_growth: [0.06, 0.06, 0.05, 0.05, 0.04]

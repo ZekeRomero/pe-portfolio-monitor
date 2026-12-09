@@ -4,6 +4,7 @@ from datetime import date
 import pytest
 
 from conftest import make_data
+from pe_monitor.errors import InputError
 from pe_monitor.monitoring.models import Covenants, Portfolio
 from pe_monitor.monitoring.pipeline import analyse_portfolio, resolve_as_of, run_monitoring
 from pe_monitor.monitoring.report import render_markdown, render_summary
@@ -108,3 +109,53 @@ def test_run_monitoring_end_to_end(data_dir):
     assert item.metrics.net_leverage == pytest.approx(1.875)
     assert [flag.code for flag in item.flags] == ["ebitda_below_budget"]
     assert "12 consecutive months" in item.flags[0].message
+
+
+# --- as-of truncation -------------------------------------------------------
+
+
+def _ramp_portfolio():
+    """Nov 2024 to Oct 2026, revenue 1..24 and EBITDA ten times that."""
+    months = list(range(1, 25))
+    late = make_data(name="Late", start="2024-11", revenue=months,
+                     ebitda=[10.0 * m for m in months],
+                     budget={"revenue": months, "ebitda": [10.0 * m for m in months]})
+    return Portfolio("Fund", "", None, (late,))
+
+
+def test_as_of_truncates_actuals_and_budget():
+    result = analyse_portfolio(_ramp_portfolio(), Period(2025, 12))
+    (item,) = result.companies
+    metrics = item.metrics
+    # Dec 2025 is month 14: the ten later months must not reach any figure.
+    assert metrics.period == Period(2025, 12)
+    assert metrics.months_of_data == 14
+    assert metrics.revenue.month == 14.0
+    assert metrics.revenue.ltm == sum(range(3, 15))  # months 3..14 = 102
+    assert metrics.ebitda.month_variance.budget == 140.0
+    assert item.months_excluded == 10
+    assert "stale_data" not in [flag.code for flag in item.flags]
+
+
+def test_report_says_when_later_rows_were_excluded():
+    result = analyse_portfolio(_ramp_portfolio(), Period(2025, 12))
+    note = "Late (10 months, 2026-01 to 2026-10)"
+    assert note in render_markdown(result)
+    assert note in render_summary(result)
+    untouched = analyse_portfolio(_ramp_portfolio(), Period(2026, 10))
+    assert untouched.companies[0].months_excluded == 0
+    assert "excluded" not in render_summary(untouched)
+
+
+def test_company_with_no_data_by_the_as_of_month_is_left_out_and_named():
+    early = make_data(name="Early", start="2024-01", months=12)
+    portfolio = Portfolio("Fund", "", None, (early, *_ramp_portfolio().companies))
+    result = analyse_portfolio(portfolio, Period(2024, 6))
+    assert [item.company.name for item in result.companies] == ["Early"]
+    assert result.not_yet_reporting == ("Late",)
+    assert "No data on or before 2024-06: Late." in render_markdown(result)
+
+
+def test_as_of_before_all_data_is_an_error():
+    with pytest.raises(InputError, match="no company has data on or before 2020-01"):
+        analyse_portfolio(_ramp_portfolio(), Period(2020, 1))

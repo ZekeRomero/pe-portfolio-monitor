@@ -89,3 +89,25 @@ def test_summary_shows_returns_and_a_sensitivity_grid(deal_file):
     summary = render_summary(run_lbo(load_deal(deal_file)))
     assert "MOIC" in summary and "IRR" in summary
     assert "7.0x" in summary and "9.0x" in summary  # default +/- 1.0x axis around 8.0x
+
+
+def test_report_shows_breakeven_exit_multiple_and_five_part_bridge(deal_file):
+    result = run_lbo(load_deal(deal_file))
+    markdown = render_markdown(result)
+    # Fixture deal: equity 300, exit net debt 347.74, EBITDA 100: 647.74 / 100.
+    assert "| Break-even exit multiple (1.00x MOIC) | 6.48x |" in markdown
+    assert "break-even exit multiple 6.48x" in render_summary(result)
+    for label in ("Revenue growth", "Margin expansion", "Multiple expansion",
+                  "Net debt reduction", "Fees paid at close", "Total equity gain"):
+        assert f"| {label} |" in markdown
+    assert "| Value creation | Amount | % of gain |" in markdown
+    assert "| Total equity gain | 152.3 | 100.0% |" in markdown
+
+
+@pytest.mark.parametrize(("exit_multiple", "reason"), [("3", "negative"), ("6.48", "close to zero")])
+def test_report_omits_share_of_gain_when_it_would_mislead(deal_file, exit_multiple, reason):
+    _edit(deal_file, "exit_multiple: 8", f"exit_multiple: {exit_multiple}")
+    markdown = render_markdown(run_lbo(load_deal(deal_file)))
+    assert "% of gain" not in markdown
+    assert f"not shown because the total equity gain is {reason}" in markdown
+    assert "| Total equity gain |" in markdown

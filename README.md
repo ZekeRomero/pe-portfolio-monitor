@@ -6,8 +6,9 @@ A small private-equity toolkit in Python with two parts:
    compares actuals with budget and the prior year, computes leverage and
    covenant headroom, and flags what an operating partner should look at.
 2. **An LBO returns model.** Sources and uses, operating projection, debt
-   schedule with a cash sweep, exit value, IRR and MOIC, sensitivity tables
-   and a value-creation bridge, from one YAML deal file.
+   schedule with a revolver and a cash sweep, exit value, IRR and MOIC,
+   break-even exit multiple, sensitivity tables and a value-creation bridge,
+   from one YAML deal file.
 
 The only runtime dependency is PyYAML. CSV handling, dates, the IRR solver
 and all the maths use the standard library.
@@ -55,6 +56,25 @@ rejects missing months, duplicate periods, non-numeric cells, a budget that
 does not cover every actual month, CSV files for companies not in
 `portfolio.yaml`, and unknown keys in the YAML.
 
+### What "as of" does
+
+The as-of month comes from `--as-of`, else `as_of` in `portfolio.yaml`, else
+the current month. It does two things:
+
+- **It is a cut-off.** Rows of actuals and budget later than the as-of month
+  are dropped before anything is computed, so every figure in the report
+  (month, YTD, LTM, covenants, flags, roll-up) uses only data up to that
+  month. When rows were dropped the console summary and the report say which
+  companies, how many months and what range. A company whose first month is
+  after the as-of month is left out and named; if that is every company the
+  run fails with an error.
+- **It is the reference date for staleness.** A company whose latest month
+  (after the cut-off) is more than the allowed lag behind the as-of month
+  gets the `stale_data` flag.
+
+It does not restate anything: each company's figures describe its own latest
+month on or before the as-of month, which the report shows per company.
+
 ### Sample output
 
 From `pe-monitor monitor examples/portfolio -o out` (console summary):
@@ -64,7 +84,7 @@ Example Growth Partners Fund I (fictional): 4 companies, as of 2026-11
 LTM revenue 193,450.0 (ownership-weighted 141,949.1), LTM EBITDA 24,857.0 (ownership-weighted 20,581.6)
 Flags: 1 critical, 4 warning, 1 info
 1. Quillfeather Software: worst severity critical (1 critical, 0 warning, 1 info)
-   [critical] EBITDA is negative and cash of 1,822.0 covers about 5.1 months at the recent burn rate (threshold: 9 months).
+   [critical] Cash fell by an average of 390.0 a month over the last 3 months; cash of 1,822.0 covers about 4.7 months at that rate (threshold: 9 months).
    [info] No budget on file: variance to budget is not available and the EBITDA-below-budget rule was not evaluated.
 2. Fernhollow Logistics Group: worst severity warning (0 critical, 3 warning, 0 info)
    [warning] Covenant headroom is thin: Net debt / LTM EBITDA (max) is 3.44x against a limit of 3.75x. LTM EBITDA can fall 8.2% before a breach (threshold: 15%).
@@ -75,7 +95,10 @@ Flags: 1 critical, 4 warning, 1 info
 4. Northwind Dental Partners: no flags
 ```
 
-Excerpt from `out/monitoring_report.md` (amounts in USD thousands):
+Excerpt from `out/monitoring_report.md` (amounts in USD thousands). The
+report opens with:
+
+> As of 2026-11. Amounts in USD thousands. Only data for months up to and including 2026-11 is used. LTM figures are each company's last twelve reported months up to then, which may end in different months, so the totals add windows with different period ends.
 
 | Company | Sector | Ownership | Latest month | LTM revenue | LTM EBITDA | LTM margin | Net leverage | Flags (C/W/I) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -100,6 +123,13 @@ Excerpt from `out/monitoring_report.md` (amounts in USD thousands):
 
 - **WARNING** Covenant headroom is thin: Net debt / LTM EBITDA (max) is 3.44x against a limit of 3.75x. LTM EBITDA can fall 8.2% before a breach (threshold: 15%).
 
+The cash runway row and flag for Quillfeather Software, from the same file:
+
+```text
+| Cash runway | 4.7 months. Cash fell by an average of 390.0 a month over the last 3 months. |
+- **CRITICAL** Cash fell by an average of 390.0 a month over the last 3 months; cash of 1,822.0 covers about 4.7 months at that rate (threshold: 9 months).
+```
+
 ### Metric definitions
 
 | Metric | Definition |
@@ -113,15 +143,24 @@ Excerpt from `out/monitoring_report.md` (amounts in USD thousands):
 | Net leverage | Net debt / LTM EBITDA; n/a when LTM EBITDA is not positive |
 | Interest cover | LTM EBITDA / LTM interest expense |
 | Covenant headroom | The fraction LTM EBITDA can fall before breach: `(limit - actual) / limit` for maximum leverage, `(actual - limit) / actual` for minimum cover |
-| Cash runway | Cash / average EBITDA loss over the last three months; only when that average is negative |
+| Annualised covenant figure | Only for a covenant that cannot be tested (fewer than 12 months): the same ratio with EBITDA and interest scaled to a year, `sum x 12 / months`, given 3 or more months. Shown as "indicative only"; the covenant's status stays `not tested` |
+| Cash runway | Cash / monthly burn, where the burn is the first of these that shows one: (1) the average monthly fall in the cash balance over the last three months; (2) with 12 months of data, minus LTM EBITDA / 12 if LTM EBITDA is negative; (3) with fewer than 12 months, minus the average EBITDA of the last three months if negative. No runway otherwise |
+
+Why the runway rule has that order: a fall in cash is the only measure that
+includes capex, interest, tax and working capital, so it is used when it is
+there. A flat or rising balance does not settle the question, because a
+drawdown or an equity injection can hide a burn, so EBITDA is checked next. A
+profitable LTM with a couple of bad recent months is not treated as a burn
+rate. The flag and the report name the measure used.
 
 ### Flags
 
 | Code | Severity | Fires when | Default |
 | --- | --- | --- | --- |
 | `covenant_breach` | critical | A covenant test fails | n/a |
-| `cash_runway` | critical | Loss-making and runway under N months | 6 months |
+| `cash_runway` | critical | A burn measure is negative (see cash runway above) and cash covers fewer than N months of it. The message states which measure: "Cash fell by an average of ...", "LTM EBITDA is negative ..." or "Average EBITDA over the last 3 months is negative ..." | 6 months |
 | `covenant_headroom` | warning | A passing covenant has headroom under X% | 15% |
+| `covenant_not_tested` | warning | A covenant is set but there are fewer than 12 months of data, so it cannot be tested. The message gives the annualised figure and whether it "would pass" or "would breach" | n/a |
 | `ebitda_below_budget` | warning | EBITDA more than X% under budget for N consecutive months ending with the latest | 10%, 3 months |
 | `margin_compression` | warning | LTM EBITDA margin down more than X points on the prior-year LTM | 2 points |
 | `stale_data` | warning | Latest month is more than N months before the as-of month | 2 months |
@@ -130,6 +169,11 @@ Excerpt from `out/monitoring_report.md` (amounts in USD thousands):
 Thresholds are set under `defaults.thresholds` in `portfolio.yaml` and can be
 overridden per company. Companies are ranked by critical, then warning, then
 info counts, so one critical flag outranks any number of warnings.
+
+`covenant_not_tested` stays a warning even when the annualised figure is over
+the limit: an annualised ratio is not the covenant's own definition, and a
+seasonal business can look far better or worse on a part-year. The wording
+("would breach") leaves the call to the reader.
 
 ## Part 2: LBO model
 
@@ -141,23 +185,24 @@ From `pe-monitor lbo examples/deal.yaml` (amounts in USD millions):
 Project Lighthouse - Halcyon Packaging Co. (fictional)
 Entry EV 800.0 (10.0x EBITDA of 80.0); total uses 837.0
 Debt 440.0 (5.5x EBITDA), sponsor equity 397.0 (47.4% of sources)
-Exit year 5: EV 1,133.7, net debt 245.0, equity 888.7
-MOIC 2.24x   IRR 17.5%
-Value creation: ebitda growth 333.7, multiple expansion 0.0, net debt reduction 185.0, fees paid at close -27.0, total equity gain 491.7
+Exit year 5: EV 1,133.7, net debt 246.3, equity 887.4
+MOIC 2.24x   IRR 17.5%   break-even exit multiple 5.67x
+Value creation: revenue growth 230.7, margin expansion 103.1, multiple expansion 0.0, net debt reduction 183.7, fees paid at close -27.0, total equity gain 490.4
 
 IRR, entry multiple (rows) x exit multiple (columns)
 Entry multiple \ Exit multiple   9.0x   9.5x  10.0x  10.5x  11.0x
-                          9.0x  19.7%  21.4%  23.0%  24.6%  26.0%
-                          9.5x  16.8%  18.5%  20.1%  21.6%  23.0%
-                         10.0x  14.3%  15.9%  17.5%  19.0%  20.3%
+                          9.0x  19.7%  21.4%  23.0%  24.5%  26.0%
+                          9.5x  16.8%  18.5%  20.0%  21.5%  23.0%
+                         10.0x  14.3%  15.9%  17.5%  18.9%  20.3%
                          10.5x  12.1%  13.7%  15.2%  16.6%  18.0%
-                         11.0x  10.1%  11.7%  13.2%  14.6%  15.9%
+                         11.0x  10.1%  11.7%  13.1%  14.6%  15.9%
 ```
 
-The Markdown report adds the full projection, the schedule for each tranche,
-leverage by year, the MOIC grids and a second sensitivity (revenue growth
-against exit multiple). Sources and uses, and the Term Loan B rows of the
-debt schedule, from that report:
+The Markdown report adds the full projection, the schedule for each tranche
+and the revolver, leverage by year, the MOIC grids and a second sensitivity
+(revenue growth against exit multiple). Sources and uses, the Term Loan B and
+revolver rows of the debt schedule, the returns table and the bridge, from
+that report:
 
 | Sources | Amount | % of total | Uses | Amount |
 | --- | ---: | ---: | --- | ---: |
@@ -167,13 +212,43 @@ debt schedule, from that report:
 |  |  |  | Cash to balance sheet | 10.0 |
 | **Total sources** | 837.0 | 100.0% | **Total uses** | 837.0 |
 
-| Term Loan B (8.50%) | Year 1 | Year 2 | Year 3 | Year 4 | Year 5 |
+|  | Year 1 | Year 2 | Year 3 | Year 4 | Year 5 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Opening | 320.0 | 296.5 | 266.6 | 229.7 | 185.4 |
-| Interest (on opening) | 27.2 | 25.2 | 22.7 | 19.5 | 15.8 |
+| **Term Loan B** (8.50%) |  |  |  |  |  |
+| Opening | 320.0 | 296.7 | 267.1 | 230.4 | 186.4 |
+| Interest (on opening) | 27.2 | 25.2 | 22.7 | 19.6 | 15.8 |
 | Mandatory amortisation | -3.2 | -3.2 | -3.2 | -3.2 | -3.2 |
-| Cash sweep | -20.3 | -26.7 | -33.7 | -41.1 | -47.2 |
-| Closing | 296.5 | 266.6 | 229.7 | 185.4 | 135.0 |
+| Cash sweep | -20.1 | -26.4 | -33.5 | -40.9 | -46.9 |
+| Closing | 296.7 | 267.1 | 230.4 | 186.4 | 136.3 |
+| **Revolver** (8.00% drawn, 0.50% undrawn, commitment 60.0) |  |  |  |  |  |
+| Opening | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| Interest (on opening) | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| Undrawn fee (on opening unused) | 0.3 | 0.3 | 0.3 | 0.3 | 0.3 |
+| Draw | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| Repayment | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| Closing | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+
+| Returns | Value |
+| --- | ---: |
+| Exit EBITDA | 113.4 |
+| Exit multiple | 10.0x |
+| Exit enterprise value | 1,133.7 |
+| Less: debt at exit | -256.3 |
+| Plus: cash at exit | 10.0 |
+| Exit equity | 887.4 |
+| Sponsor equity invested | 397.0 |
+| MOIC | 2.24x |
+| IRR | 17.5% |
+| Break-even exit multiple (1.00x MOIC) | 5.67x |
+
+| Value creation | Amount | % of gain |
+| --- | ---: | ---: |
+| Revenue growth | 230.7 | 47.0% |
+| Margin expansion | 103.1 | 21.0% |
+| Multiple expansion | 0.0 | 0.0% |
+| Net debt reduction | 183.7 | 37.5% |
+| Fees paid at close | -27.0 | -5.5% |
+| Total equity gain | 490.4 | 100.0% |
 
 ### Modelling conventions
 
@@ -184,7 +259,7 @@ debt schedule, from that report:
 - **Purchase price.** Entry EV = LTM EBITDA x entry multiple, on a cash-free,
   debt-free basis. Minimum cash is funded at close as a use of funds.
 - **Fees.** Transaction fees are a percentage of EV and financing fees a
-  percentage of debt raised. Both are paid at close and not capitalised.
+  percentage of term debt raised. Both are paid at close and not capitalised.
 - **Equity.** Sponsor equity is the plug: total uses minus debt. Sources equal
   uses by construction, and a deal where debt covers all uses is rejected.
 - **Debt amounts.** Each tranche is a fixed amount or a multiple of entry LTM
@@ -196,50 +271,108 @@ debt schedule, from that report:
   and slightly overstates interest in years with large repayments.
 - **Mandatory amortisation.** A percentage of original principal each year,
   capped at the outstanding balance.
+- **Revolver.** Optional (`revolver:` with `commitment`, `interest_rate` and
+  optionally `undrawn_fee_pct`). Undrawn at close and not a source of funds.
+  In a year where opening cash + free cash flow - mandatory amortisation is
+  below minimum cash, it is drawn by the difference, up to the unused
+  commitment. In a later year with cash above the minimum it is repaid first,
+  in full, before any term debt is swept. Interest is charged on its opening
+  drawn balance and the undrawn fee on its opening unused commitment, so
+  there is still no circular reference: a draw costs nothing in the year it
+  is made. A drawn balance is debt, in the leverage ratios and at exit.
+- **Cash never goes negative.** If the revolver is exhausted (or absent) the
+  shortfall is taken from the minimum-cash buffer and the report carries a
+  warning. If cash would end a year below zero the model stops with
+  `error: funding shortfall in year N: ...` (exit code 2) and produces no
+  returns; a sensitivity cell in that position shows n/a. Every draw,
+  below-minimum warning and shortfall states its cause from that year's
+  figures: negative free cash flow, free cash flow that does not cover
+  mandatory amortisation, or both.
 - **Cash sweep.** Excess cash = opening cash + free cash flow - mandatory
-  amortisation - minimum cash. `cash_sweep_pct` of it (default 100%) prepays
-  tranches marked `cash_sweep: true` in seniority order, each fully repaid
-  before the next receives anything. A balance never goes below zero; cash
-  that cannot be swept accumulates on the balance sheet.
+  amortisation - minimum cash - revolver repayment. `cash_sweep_pct` of it
+  (default 100%) prepays tranches marked `cash_sweep: true` in seniority
+  order, each fully repaid before the next receives anything. A balance never
+  goes below zero; cash that cannot be swept accumulates on the balance sheet.
 - **Free cash flow.** Net income + D&A - capex - change in NWC, where the NWC
   investment is a percentage of the change in revenue.
 - **Tax.** `tax_rate` x pre-tax profit when positive, otherwise zero. Interest
   is deductible in full; losses are not carried forward.
 - **Exit.** Exit EV = final-year EBITDA x exit multiple, with no exit costs.
-  Exit equity = EV - debt + cash. Sponsor proceeds are floored at zero.
-- **Returns.** MOIC = proceeds / equity invested. IRR solves NPV = 0 with a
-  sign-change scan and bisection over -99% to +100,000% a year. It returns no
-  result when the flows never change sign; if several rates solve the
-  equation the one nearest zero is used; a wiped-out sponsor is shown as -100%.
-- **Value-creation bridge.** EBITDA growth = change in EBITDA x entry
-  multiple. Multiple expansion = change in multiple x exit EBITDA. Net debt
-  reduction = net debt at close - net debt at exit. Fees paid at close appear
-  as a fourth, negative item, because they were funded with equity and bought
-  no enterprise value. The four items sum to exit equity minus equity
-  invested; with no fees the first three do.
+  Exit equity = EV - debt (term debt and any drawn revolver) + cash. Sponsor
+  proceeds are floored at zero.
+- **Returns.** MOIC = proceeds / equity invested. With only two sponsor cash
+  flows the IRR has a closed form, `MOIC ** (1 / years) - 1`, and that is what
+  the model uses: nothing is searched for. A near-total loss therefore shows
+  its true rate (0.5% of the money back after one year is -99.5%), and -100%
+  appears only when proceeds are exactly zero, i.e. exit equity is zero or
+  negative.
+- **Break-even exit multiple.** `(equity invested + net debt at exit) / exit
+  EBITDA`: the lowest exit multiple at which MOIC is 1.0x. It does not depend
+  on the exit multiple assumed; n/a if exit EBITDA is not positive.
+- **Value-creation bridge.** Five items that sum to exit equity minus equity
+  invested:
+  revenue growth = change in revenue x entry margin x entry multiple;
+  margin expansion = change in margin x exit revenue x entry multiple;
+  multiple expansion = change in multiple x exit EBITDA;
+  net debt reduction = net debt at close - net debt at exit;
+  fees paid at close, negative, because they were funded with equity and
+  bought no enterprise value.
+  *Cross-term convention:* each later driver is valued on the exit level of
+  the earlier ones, so the revenue-times-margin cross term is in margin
+  expansion and the EBITDA-times-multiple cross term is in multiple
+  expansion. Other conventions exist; this one leaves no residual. The
+  "% of gain" column is left out, with a sentence saying so, when the total
+  gain is negative or under 1% of the equity invested, because shares of a
+  loss or of almost nothing are not meaningful.
 - **Numbers.** Binary floats summed with `math.fsum`, never rounded until a
   figure is formatted for a report. The JSON output is unrounded.
 
+### The general IRR function
+
+`pe_monitor.lbo.irr.irr` takes any list of periodic cash flows and is not
+limited to two. It is not on the model's own path (the sponsor's two flows
+use the closed form above) but is tested alongside it:
+
+- Exactly two non-zero flows of opposite sign: the closed form, whatever the
+  size of the result.
+- Otherwise a scan of `1 + r` from 1e-12 to 1,001 (a rate from just above
+  -100% to +100,000% a period) for sign changes of NPV, refined by bisection,
+  plus a search for points where NPV touches zero without crossing it (a
+  double root such as `[-1, 2, -1]`, whose IRR is 0%). A touching point
+  counts when NPV there is within 1e-9 of the sum of the absolute discounted
+  flows.
+- If several rates solve the equation, the one nearest zero is returned.
+- It returns no result in exactly two cases: the flows are not a mix of
+  inflows and outflows; or there are three or more non-zero flows and NPV
+  neither crosses nor touches zero anywhere in that range.
+
 ## Tests
 
-`pytest` runs 210 tests in about a second and needs only PyYAML and pytest.
+`pytest` runs 263 tests in about a second and needs only PyYAML and pytest.
 The finance tests are hand-calculated cases rather than snapshots, for example:
 
 - An all-equity deal with flat EBITDA bought and sold at the same multiple
   returns MOIC = 1 + cumulative cash build / equity.
-- Doubling equity in five years gives an IRR of 14.87%.
+- Doubling equity in five years gives an IRR of 14.87%; equity of 1.0 back on
+  300 after one year gives -99.67%, not n/a.
 - A two-tranche schedule is checked year by year against figures worked out
   in the test's comments (interest on opening balances, sweep to the senior
   tranche first, spill-over to the junior tranche once it is repaid).
-- Sources equal uses; no debt balance, repayment or sweep is ever negative;
-  the bridge sums to the total gain in six scenarios including an underwater
-  exit; the centre cell of each sensitivity table equals the base case exactly.
-- LTM, YTD and year-over-year across calendar and fiscal year boundaries.
+- A revolver that is drawn in a bad year, charged interest and an undrawn fee
+  on opening balances, repaid before the sweep, and counted as debt at exit;
+  an exhausted revolver ending in a funding shortfall.
+- Sources equal uses; no debt balance, repayment, sweep or cash balance is
+  ever negative; the bridge sums to the total gain in six scenarios including
+  an underwater exit; the break-even exit multiple re-run through the model
+  gives 1.0x; the centre cell of each sensitivity table equals the
+  base case exactly.
+- LTM, YTD and year-over-year across calendar and fiscal year boundaries; a
+  report cut at an earlier as-of month using none of the later rows.
 - Every flag rule firing and not firing, every validation error, and the CLI
   exit codes.
 
-The example deal's result was also reproduced with a separate throwaway
-script that does not import the package.
+The example deal's result (MOIC, IRR and break-even multiple) was also
+reproduced with a separate throwaway script that does not import the package.
 
 ## Layout
 
@@ -259,27 +392,43 @@ docs/SPEC.md what the project covers and what it leaves out
 
 Monitoring:
 
-- Covenants use reported LTM EBITDA and are tested monthly. Real credit
-  agreements define adjusted EBITDA, test quarterly and allow equity cures.
-- Cash runway uses EBITDA as the burn rate and ignores capex, interest, tax
+- Covenants use reported LTM EBITDA and are tested every month. Real credit
+  agreements define adjusted EBITDA, usually test quarterly and allow equity
+  cures. With under twelve months of data a covenant is not tested at all;
+  the annualised figure shown instead is an indication only.
+- The roll-up adds each company's latest LTM even when companies report
+  through different months, so the totals sum twelve-month windows with
+  different period ends and are not the portfolio's LTM at any one date. The
+  report says so, and the stale-data flag marks the laggards.
+- Cash runway uses the change in the cash balance when cash is falling, which
+  includes financing flows: a debt repayment counts as burn and a drawdown
+  can hide one. When it falls back to EBITDA it ignores capex, interest, tax
   and working capital, so it overstates runway.
+- "As of" is a cut-off on the month of the data, not on when it was reported
+  or later restated: the files hold one version of each month.
 - No data collection workflow, no valuation marks, no fund-level IRR, no
   charts, no LP report templates, no currency conversion.
-- The roll-up adds each company's latest LTM even when companies report
-  through different months; the report says so, and the stale-data flag
-  marks the laggards.
 - A budget must cover every month of actuals; rolling forecasts and
   re-budgets are not modelled.
 
 LBO:
 
 - Annual periods only; no mid-year convention or stub periods.
-- No revolver. If cash flow cannot cover mandatory amortisation, cash goes
-  below the minimum and the report carries a warning.
+- Interest on opening balances. Compared with the average-balance interest of
+  a full model, interest is higher in every year in which debt is repaid, so
+  the IRR here is slightly lower. A revolver draw, by the same rule, bears no
+  interest in the year it is made.
+- Interest is fully tax-deductible with no cap (no 30%-of-EBITDA style
+  limit), and losses create no carry-forward (no NOLs), so tax is overstated
+  after a loss-making year.
+- The sponsor IRR is a two-flow IRR: all equity in at close, all proceeds at
+  exit, no exit costs, no management pool or rollover diluting the sponsor,
+  no interim dividends or recaps.
+- The revolver has no borrowing base, no clean-down, no commitment fee at
+  close and no maturity; it is simply available up to its commitment.
 - No PIK or floating-rate debt, no interest income on cash, no OID or
   prepayment premiums, and fees are not capitalised and amortised.
-- No management rollover, option pool, preferred equity or dividend recaps.
-- No tax loss carry-forwards or limits on interest deductibility.
+- No preferred equity.
 - No balance sheet: working capital is modelled only through its change, so
   there is no three-statement check.
 - One operating case per file; no scenario manager.

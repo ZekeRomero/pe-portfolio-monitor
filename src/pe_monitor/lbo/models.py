@@ -7,6 +7,9 @@ from dataclasses import dataclass, field
 
 from pe_monitor.errors import InputError
 
+#: Label of the revolving facility in schedules and reports.
+REVOLVER_NAME = "Revolver"
+
 
 @dataclass(frozen=True)
 class Tranche:
@@ -23,6 +26,20 @@ class Tranche:
     amortisation_pct: float
     cash_sweep: bool
     seniority: int
+
+
+@dataclass(frozen=True)
+class Revolver:
+    """A revolving credit facility that funds cash shortfalls after close.
+
+    It is undrawn at close. ``interest_rate`` is charged on the drawn balance
+    and ``undrawn_fee_pct`` on the unused part of the ``commitment``, both on
+    opening balances.
+    """
+
+    commitment: float
+    interest_rate: float
+    undrawn_fee_pct: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -61,6 +78,7 @@ class Deal:
     minimum_cash: float = 0.0
     cash_sweep_pct: float = 1.0
     unit: str = ""
+    revolver: Revolver | None = None
     sensitivity: SensitivitySpec = field(default_factory=SensitivitySpec)
 
     @property
@@ -94,6 +112,17 @@ def _validate_tranches(tranches: tuple[Tranche, ...]) -> None:
         _require(
             0 <= tranche.amortisation_pct <= 1, f"{where}: amortisation_pct must be in [0, 1]"
         )
+
+
+def _validate_revolver(revolver: Revolver | None) -> None:
+    if revolver is None:
+        return
+    _require(revolver.commitment >= 0, "revolver: commitment must not be negative")
+    _require(0 <= revolver.interest_rate < 1, "revolver: interest_rate must be in [0, 1)")
+    _require(0 <= revolver.undrawn_fee_pct < 1, "revolver: undrawn_fee_pct must be in [0, 1)")
+    _require(
+        math.isfinite(revolver.commitment), "revolver: commitment must be a finite number"
+    )
 
 
 def _validate_year_lists(deal: Deal) -> None:
@@ -142,6 +171,11 @@ def validate_deal(deal: Deal) -> None:
         "holding_period must be a whole number of years, at least 1",
     )
     _validate_tranches(deal.tranches)
+    _validate_revolver(deal.revolver)
+    _require(
+        deal.revolver is None or all(t.name != REVOLVER_NAME for t in deal.tranches),
+        f"debt: a tranche cannot be named {REVOLVER_NAME!r} when the deal has a revolver",
+    )
     _validate_year_lists(deal)
     _require(
         deal.sensitivity.steps_each_side >= 1, "sensitivity steps_each_side must be at least 1"

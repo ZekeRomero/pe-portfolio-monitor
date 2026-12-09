@@ -26,11 +26,12 @@ price paid and the price received.
 | KPI collection | One CSV per company per month-set, plus `portfolio.yaml`. Standard columns and any number of company-specific KPI columns. |
 | Data validation | Missing months, duplicate periods, non-numeric cells, budget not covering actuals, files for unknown companies. All fail with a message naming the file and line. |
 | Actual vs budget vs prior year | Month and fiscal-year-to-date variance (absolute and %), month and LTM year-over-year growth. |
-| Credit metrics | LTM revenue and EBITDA, margin, net debt, net leverage, maximum-leverage and minimum-interest-cover tests with headroom, cash runway for loss-making companies. |
-| Exceptions | Six flag rules with severity, a plain-English reason and thresholds set per portfolio or per company. |
+| Credit metrics | LTM revenue and EBITDA, margin, net debt, net leverage, maximum-leverage and minimum-interest-cover tests with headroom (and an annualised, indicative figure when there are under twelve months), cash runway when cash is falling or EBITDA shows a burn. |
+| Point-in-time reports | An as-of month that cuts off later rows of actuals and budget, so a past report can be re-run from today's files. |
+| Exceptions | Six flag rules producing eight flag codes, each with a severity, a plain-English reason and thresholds set per portfolio or per company. |
 | Roll-up | Totals at 100%, ownership-weighted totals, flag counts by severity, companies ranked by where to look first. |
 | Reporting | One Markdown report and one JSON file with the same data. |
-| Deal modelling | Sources and uses, annual projection, per-tranche debt schedule with cash sweep, exit value, IRR, MOIC, two sensitivity grids, value-creation bridge. |
+| Deal modelling | Sources and uses, annual projection, per-tranche debt schedule with cash sweep, an optional revolver that funds cash shortfalls, exit value, IRR, MOIC, break-even exit multiple, two sensitivity grids, a five-part value-creation bridge. |
 
 ## What it leaves out, and why
 
@@ -50,13 +51,23 @@ price paid and the price received.
 - **Agreement-specific covenant definitions** (adjusted EBITDA add-backs,
   equity cures, test dates, springing covenants). Covenants here use reported
   LTM EBITDA and are tested every month. Real definitions differ by credit
-  agreement and have to be read, not assumed.
+  agreement and have to be read, not assumed. With under twelve months of
+  data there is no LTM figure, so the covenant is reported as not tested,
+  with a warning flag and an annualised figure that is labelled indicative.
+- **A portfolio LTM at one date.** The roll-up sums each company's own last
+  twelve months, which can end in different months.
+- **Restatements and reporting dates.** The as-of month cuts data by the
+  month it describes. The files hold one version of each month, so a report
+  "as of" last December uses today's version of last December's numbers.
 - **Currency conversion and fiscal calendars other than whole months.**
-- **In the LBO:** quarterly periods, a revolver, PIK interest, floating rates,
-  capitalised fees, loss carry-forwards, management rollover, dividend recaps
-  and exit costs. Each is a real feature of real models; each was left out so
-  that every number in the output can be checked by hand, which is the point
-  of the test suite. The README lists the conventions that were chosen instead.
+- **In the LBO:** quarterly periods, average-balance interest, PIK interest,
+  floating rates, capitalised fees, loss carry-forwards (NOLs), any cap on
+  interest deductibility, a management pool or rollover, dividend recaps,
+  exit costs, and for the revolver a borrowing base, clean-down or maturity.
+  Each is a real feature of real models; each was left out so that every
+  number in the output can be checked by hand, which is the point of the
+  test suite. The README lists the conventions that were chosen instead and,
+  under "simplifications", which way each one moves the result.
 
 ## Design decisions
 
@@ -66,7 +77,37 @@ price paid and the price received.
   interpolate, because every LTM and year-over-year figure depends on position.
 - **Floats, rounded only on output.** See the package docstring for why
   `Decimal` was not used.
-- **Opening-balance interest** in the LBO, so the model has no circular
-  reference and needs no iteration.
+- **Opening-balance interest** in the LBO, for term debt, the drawn revolver
+  and the undrawn fee, so the model has no circular reference and needs no
+  iteration. The cost is a slightly lower IRR than an average-balance model
+  gives, because interest is charged on debt that was repaid during the year.
+- **No negative cash.** A year that would end below minimum cash draws the
+  revolver; with the revolver exhausted or absent, the minimum-cash buffer is
+  used and the report warns; if cash would still go below zero the model
+  stops with a "funding shortfall" error instead of producing returns that
+  assume a free overdraft. Each of these messages names its cause from the
+  year's own figures (negative free cash flow, amortisation that cash flow
+  does not cover, or both).
+- **IRR without a search where possible.** The sponsor has two cash flows, so
+  IRR = MOIC ^ (1 / years) - 1 exactly. It is -100% only when proceeds are
+  exactly zero; a near-total loss shows its own rate. The general solver
+  (`lbo/irr.py`) uses the same closed form for any two non-zero flows and
+  otherwise scans rates from just above -100% to +100,000% for sign changes
+  and for double roots. It gives no result only when the flows are not a mix
+  of inflows and outflows, or when three or more flows have no rate in that
+  range at which NPV crosses or touches zero.
+- **Bridge cross terms go to the later driver.** Revenue growth is valued at
+  the entry margin and entry multiple, margin expansion on exit revenue at
+  the entry multiple, multiple expansion on exit EBITDA. The pieces then sum
+  to the gain with no residual. Shares of the gain are not printed when the
+  gain is negative or under 1% of the equity invested.
+- **"As of" is a cut-off.** Rows after the as-of month are dropped before any
+  metric is computed and the report lists what was dropped.
+- **Runway names its measure.** The burn rate is the recent fall in cash if
+  cash is falling; otherwise one twelfth of a negative LTM EBITDA; otherwise,
+  with under twelve months of data, a negative three-month average EBITDA.
+  A profitable LTM with a few bad months is not a burn. The flag says which
+  measure it used.
+- **An untestable covenant is flagged, not skipped.**
 - **Headroom defined once**: the percentage LTM EBITDA can fall before a
   covenant is breached, for both the leverage and the interest-cover test.

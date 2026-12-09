@@ -12,7 +12,17 @@ from dataclasses import dataclass
 from enum import Enum
 
 from pe_monitor.formatting import fmt_multiple, fmt_number, fmt_pct
-from pe_monitor.monitoring.metrics import BREACH, PASS, CompanyMetrics, CovenantTest
+from pe_monitor.monitoring.metrics import (
+    BREACH,
+    CASH_CHANGE,
+    LTM_EBITDA,
+    LTM_MONTHS,
+    MIN_MONTHS_TO_ANNUALISE,
+    NOT_TESTED,
+    PASS,
+    CompanyMetrics,
+    CovenantTest,
+)
 from pe_monitor.monitoring.models import Thresholds
 from pe_monitor.periods import Period
 
@@ -58,8 +68,49 @@ def flag_ebitda_below_budget(metrics: CompanyMetrics, thresholds: Thresholds) ->
     )
 
 
+def _flag_covenant_not_tested(test: CovenantTest) -> Flag:
+    """A covenant that exists but could not be tested must not pass in silence.
+
+    The message gives the reason and, when there is enough history, what the
+    ratio would be on annualised figures, labelled as indicative. The severity
+    stays at warning even if the annualised figure is over the limit, because
+    an annualised number is not the covenant's own definition; the wording
+    says "would breach" so that the reader can decide.
+    """
+    months = test.months_used
+    have = "the history on file is shorter" if months is None else (
+        f"only {months} months are on file"
+    )
+    message = (
+        f"Covenant not tested: {test.label} needs {LTM_MONTHS} months of data and {have}."
+    )
+    if test.annualised_status is not None and months is not None:
+        verdict = "would breach" if test.annualised_status == BREACH else "would pass"
+        if test.annualised_actual is None:
+            # Leverage on non-positive EBITDA, or cover with no interest charge.
+            result = f"no ratio can be stated, and the test {verdict}"
+        else:
+            result = (
+                f"it is {fmt_multiple(test.annualised_actual)} against a limit of "
+                f"{fmt_multiple(test.limit)}, which {verdict}"
+            )
+        message += (
+            f" Indicative only: annualised from those {months} months (x 12/{months}) "
+            f"{result}. Annualising ignores seasonality and is not the covenant's own "
+            f"LTM definition."
+        )
+    elif months is not None:
+        message += (
+            f" That is too few to annualise (minimum {MIN_MONTHS_TO_ANNUALISE}), so no "
+            f"indicative figure is given."
+        )
+    return Flag("covenant_not_tested", Severity.WARNING, message)
+
+
 def flag_covenant(test: CovenantTest, thresholds: Thresholds) -> Flag | None:
-    """A breach is critical; thin headroom on a passing test is a warning."""
+    """A breach is critical; thin headroom or an untestable covenant is a warning."""
+    if test.status == NOT_TESTED:
+        return _flag_covenant_not_tested(test)
     actual = "not meaningful (LTM EBITDA is not positive)" if test.actual is None else (
         fmt_multiple(test.actual)
     )
@@ -104,25 +155,57 @@ def flag_margin_compression(metrics: CompanyMetrics, thresholds: Thresholds) -> 
     )
 
 
+def describe_burn(metrics: CompanyMetrics) -> str:
+    """Sentence naming exactly which measure shows a burn, with its figure."""
+    burn, months = metrics.cash_burn_monthly, metrics.cash_burn_months
+    if burn is None or months is None:
+        return ""
+    if metrics.cash_runway_basis == CASH_CHANGE:
+        plural = "month" if months == 1 else f"{months} months"
+        return f"Cash fell by an average of {fmt_number(burn)} a month over the last {plural}"
+    if metrics.cash_runway_basis == LTM_EBITDA:
+        return (
+            f"LTM EBITDA is negative ({fmt_number(metrics.ebitda.ltm)}, an average of "
+            f"{fmt_number(-burn)} a month) although cash did not fall over the last quarter"
+        )
+    return (
+        f"Average EBITDA over the last {months} months is negative ({fmt_number(-burn)} a "
+        f"month); with under 12 months of data there is no LTM figure"
+    )
+
+
 def flag_cash_runway(metrics: CompanyMetrics, thresholds: Thresholds) -> Flag | None:
-    """Loss-making and fewer than N months of cash at the recent burn rate."""
+    """Fewer than N months of cash at the burn rate of the measure that applies.
+
+    The measure is chosen by :func:`pe_monitor.monitoring.metrics.estimate_cash_burn`
+    and named in the message, so the reader knows whether the runway rests on
+    an observed fall in cash or on EBITDA standing in for it.
+    """
     runway = metrics.cash_runway_months
     if runway is None or runway >= thresholds.min_cash_runway_months:
         return None
+    caveat = (
+        ""
+        if metrics.cash_runway_basis == CASH_CHANGE
+        else " EBITDA ignores capex, interest, tax and working capital, so the true "
+        "runway is probably shorter."
+    )
     return Flag(
         "cash_runway",
         Severity.CRITICAL,
-        f"EBITDA is negative and cash of {fmt_number(metrics.cash)} covers about "
-        f"{fmt_number(runway)} months at the recent burn rate "
-        f"(threshold: {fmt_number(thresholds.min_cash_runway_months, 0)} months).",
+        f"{describe_burn(metrics)}; cash of {fmt_number(metrics.cash)} covers about "
+        f"{fmt_number(runway)} months at that rate "
+        f"(threshold: {fmt_number(thresholds.min_cash_runway_months, 0)} months).{caveat}",
     )
 
 
 def flag_stale_data(latest: Period, as_of: Period, thresholds: Thresholds) -> Flag | None:
     """Latest reported month is further behind the as-of month than allowed.
 
-    Every other metric describes ``latest``, so when it is old the rest of the
-    company's section describes the past; the flag says so explicitly.
+    ``latest`` is the last month on or before the as-of month (later rows are
+    cut off before metrics are computed). Every other metric describes
+    ``latest``, so when it is old the rest of the company's section describes
+    the past; the flag says so explicitly.
     """
     lag = as_of.months_since(latest)
     if lag <= thresholds.stale_after_months:
