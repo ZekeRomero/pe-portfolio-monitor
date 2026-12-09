@@ -1,0 +1,48 @@
+# FICTIONAL EXAMPLE DEAL. The company and every figure are invented.
+# Amounts are in millions of US dollars; rates and percentages are decimals.
+
+name: Project Lighthouse - Halcyon Packaging Co. (fictional)
+unit: USD millions
+
+entry:
+  ltm_revenue: 400.0
+  ltm_ebitda: 80.0
+  entry_multiple: 10.0          # purchase enterprise value = 10.0 x 80 = 800
+  transaction_fee_pct: 0.02     # advisory and legal fees, % of enterprise value
+  financing_fee_pct: 0.025      # arrangement fees, % of debt raised
+  minimum_cash: 10.0            # funded at close, kept on the balance sheet
+
+# Sponsor equity is not an input: it is total uses minus the debt below.
+debt:
+  - name: Term Loan B
+    ebitda_multiple: 4.0        # or `amount: 320.0`
+    interest_rate: 0.085
+    amortisation_pct: 0.01      # % of original principal repaid each year
+    cash_sweep: true
+    seniority: 1                # 1 is repaid first by the sweep
+  - name: Senior Notes
+    ebitda_multiple: 1.5
+    interest_rate: 0.11
+    amortisation_pct: 0.0
+    cash_sweep: false           # bullet: non-call, repaid at exit
+    seniority: 2
+
+cash_sweep_pct: 1.0             # share of excess cash used to prepay debt
+
+operations:                     # a list gives one value per year; a number applies to all
+  revenue_growth: [0.06, 0.06, 0.05, 0.05, 0.04]
+  ebitda_margin: [0.205, 0.21, 0.215, 0.22, 0.22]
+  capex_pct_revenue: 0.03
+  nwc_pct_revenue_change: 0.10
+  da_pct_revenue: 0.035
+  tax_rate: 0.25
+
+exit:
+  holding_period: 5
+  exit_multiple: 10.0
+
+sensitivity:
+  entry_multiple_step: 0.5
+  exit_multiple_step: 0.5
+  revenue_growth_step: 0.01
+  steps_each_side: 2

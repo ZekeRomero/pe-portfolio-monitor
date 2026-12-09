@@ -1,0 +1,57 @@
+# FICTIONAL EXAMPLE DATA. Every company, person and figure here is invented.
+# Amounts are in thousands of US dollars.
+
+fund: Example Growth Partners Fund I (fictional)
+unit: USD thousands
+
+# Month the report is "as of". Pinned so the example output is reproducible;
+# remove it (or pass --as-of) to measure staleness against today's date.
+as_of: "2026-11"
+
+# Thresholds applied to every company unless overridden below.
+# Fractions are decimals: 0.10 means 10%.
+defaults:
+  thresholds:
+    ebitda_miss_pct: 0.10          # EBITDA below budget by more than this...
+    ebitda_miss_months: 3          # ...for this many consecutive months
+    covenant_headroom_pct: 0.15    # warn when EBITDA headroom is under this
+    margin_compression_pts: 0.02   # LTM margin down more than 2 points YoY
+    min_cash_runway_months: 6      # only tested when EBITDA is negative
+    stale_after_months: 2          # allowed lag between latest data and as_of
+
+companies:
+  - id: northwind_dental
+    name: Northwind Dental Partners
+    sector: Healthcare services
+    entry_date: 2023-06-30
+    ownership_pct: 72.5
+    covenants:
+      max_net_leverage: 5.0
+      min_interest_cover: 2.0
+
+  - id: fernhollow_logistics
+    name: Fernhollow Logistics Group
+    sector: Transport and logistics
+    entry_date: 2022-03-15
+    ownership_pct: 85.0
+    covenants:
+      max_net_leverage: 3.75
+      min_interest_cover: 2.0
+    thresholds:
+      margin_compression_pts: 0.01 # thin-margin business: one point matters
+
+  - id: quillfeather_software
+    name: Quillfeather Software
+    sector: Vertical software
+    entry_date: 2024-09-01
+    ownership_pct: 35.0
+    thresholds:
+      min_cash_runway_months: 9    # minority growth stake: ask for more notice
+
+  - id: saltmarsh_brewing
+    name: Saltmarsh Brewing Collective
+    sector: Consumer
+    entry_date: 2021-11-30
+    ownership_pct: 60.0
+    covenants:
+      max_net_leverage: 4.5
