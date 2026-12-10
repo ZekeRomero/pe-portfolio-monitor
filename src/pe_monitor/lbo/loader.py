@@ -9,7 +9,16 @@ from typing import Any
 import yaml
 
 from pe_monitor.errors import InputError
-from pe_monitor.lbo.models import Deal, Revolver, SensitivitySpec, Tranche, validate_deal
+from pe_monitor.lbo.models import (
+    AnalysisSpec,
+    Deal,
+    DealCovenants,
+    Revolver,
+    Scenario,
+    SensitivitySpec,
+    Tranche,
+    validate_deal,
+)
 
 _TOP_KEYS = {
     "name",
@@ -21,7 +30,20 @@ _TOP_KEYS = {
     "exit",
     "cash_sweep_pct",
     "sensitivity",
+    "scenarios",
+    "covenants",
+    "analysis",
 }
+#: Scenario keys use the same names as the ``operations`` section.
+_SCENARIO_KEYS = {
+    "revenue_growth": "revenue_growth",
+    "ebitda_margin": "ebitda_margin",
+    "capex_pct_revenue": "capex_pct",
+    "nwc_pct_revenue_change": "nwc_pct",
+    "da_pct_revenue": "da_pct",
+}
+_COVENANT_KEYS = {"max_net_leverage", "min_interest_cover"}
+_ANALYSIS_KEYS = {"target_irr", "debt_capacity_min_cover", "debt_capacity_case"}
 _REVOLVER_KEYS = {"commitment", "interest_rate", "undrawn_fee_pct"}
 _ENTRY_KEYS = {
     "ltm_revenue",
@@ -110,6 +132,9 @@ def parse_deal(raw: Any) -> Deal:
         exit_multiple=_number(exit_["exit_multiple"], "exit: exit_multiple"),
         cash_sweep_pct=_number(top.get("cash_sweep_pct", 1.0), "cash_sweep_pct"),
         sensitivity=_parse_sensitivity(top.get("sensitivity")),
+        scenarios=_parse_scenarios(top.get("scenarios"), holding_period),
+        covenants=_parse_covenants(top.get("covenants")),
+        analysis=_parse_analysis(top.get("analysis")),
     )
 
 
@@ -204,3 +229,50 @@ def _parse_sensitivity(raw: Any) -> SensitivitySpec:
         else:
             values[key] = _number(value, f"sensitivity: {key}")
     return SensitivitySpec(**values)
+
+
+def _parse_scenarios(raw: Any, holding_period: int) -> tuple[Scenario, ...]:
+    """``scenarios: {name: {operations keys to override}}``; absent means none."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, dict):
+        raise InputError("scenarios: expected a mapping of name to overrides")
+    scenarios = []
+    for name, entry in raw.items():
+        where = f"scenario {name!r}"
+        fields = _section(entry, where, set(_SCENARIO_KEYS), required=())
+        scenarios.append(
+            Scenario(
+                name=str(name),
+                overrides={
+                    _SCENARIO_KEYS[key]: _by_year(value, key, holding_period)
+                    for key, value in fields.items()
+                },
+            )
+        )
+    return tuple(scenarios)
+
+
+def _parse_covenants(raw: Any) -> DealCovenants:
+    if raw is None:
+        return DealCovenants()
+    entry = _section(raw, "covenants", _COVENANT_KEYS, required=())
+    return DealCovenants(**{k: _number(v, f"covenants: {k}") for k, v in entry.items()})
+
+
+def _parse_analysis(raw: Any) -> AnalysisSpec:
+    if raw is None:
+        return AnalysisSpec()
+    entry = _section(raw, "analysis", _ANALYSIS_KEYS, required=())
+    case = entry.get("debt_capacity_case")
+    return AnalysisSpec(
+        target_irr=(
+            None if "target_irr" not in entry
+            else _number(entry["target_irr"], "analysis: target_irr")
+        ),
+        debt_capacity_min_cover=(
+            None if "debt_capacity_min_cover" not in entry
+            else _number(entry["debt_capacity_min_cover"], "analysis: debt_capacity_min_cover")
+        ),
+        debt_capacity_case=None if case is None else str(case),
+    )

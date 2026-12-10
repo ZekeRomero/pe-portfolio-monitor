@@ -13,6 +13,11 @@ REQUIRED_ACTUAL_COLUMNS = ("revenue", "ebitda", "cash", "total_debt", "headcount
 REQUIRED_BUDGET_COLUMNS = ("revenue", "ebitda")
 #: Optional actuals column; compulsory once an interest-cover covenant is set.
 INTEREST_COLUMN = "interest_expense"
+#: Quarterly files (typically built from public filings, which rarely give a
+#: quarterly headcount) may leave out ``headcount``.
+REQUIRED_QUARTERLY_ACTUAL_COLUMNS = ("revenue", "ebitda", "cash", "total_debt")
+#: Reporting frequencies and the number of months each row covers.
+FREQUENCY_MONTHS = {"monthly": 1, "quarterly": 3}
 
 
 @dataclass(frozen=True)
@@ -53,14 +58,23 @@ class Company:
     fiscal_year_start_month: int
     covenants: Covenants
     thresholds: Thresholds
+    #: ``monthly`` or ``quarterly`` (see :data:`FREQUENCY_MONTHS`).
+    frequency: str = "monthly"
 
 
 @dataclass(frozen=True)
 class Series:
-    """Monthly figures for one company: consecutive periods, one tuple per column."""
+    """Figures for one company: consecutive periods, one tuple per column.
+
+    ``step`` is the number of months each row covers: 1 for monthly data, 3
+    for quarterly data. A quarterly row is labelled with the last month of its
+    quarter (``2025-03`` is the quarter January to March), so "twelve months
+    earlier" is still ``period.shift(-12)`` and LTM is the last four rows.
+    """
 
     periods: tuple[Period, ...]
     columns: dict[str, tuple[float, ...]]
+    step: int = 1
 
     def has(self, column: str) -> bool:
         return column in self.columns
@@ -77,13 +91,22 @@ class Series:
         if keep == len(self.periods):
             return self
         return Series(
-            self.periods[:keep], {name: values[:keep] for name, values in self.columns.items()}
+            self.periods[:keep],
+            {name: values[:keep] for name, values in self.columns.items()},
+            self.step,
         )
 
     def index_of(self, period: Period) -> int | None:
-        """Row index of ``period``; relies on the periods being consecutive."""
+        """Row index of ``period``; relies on the periods being consecutive.
+
+        ``None`` for a month that is not a row end (for quarterly data, any
+        month that does not close one of the file's quarters).
+        """
         offset = period.months_since(self.periods[0])
-        return offset if 0 <= offset < len(self.periods) else None
+        index, remainder = divmod(offset, self.step)
+        if remainder or not 0 <= index < len(self.periods):
+            return None
+        return index
 
     def value(self, column: str, period: Period) -> float | None:
         """Value for ``period``, or ``None`` when the period is outside the data."""

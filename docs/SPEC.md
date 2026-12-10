@@ -23,7 +23,8 @@ price paid and the price received.
 
 | Category feature | Here |
 | --- | --- |
-| KPI collection | One CSV per company per month-set, plus `portfolio.yaml`. Standard columns and any number of company-specific KPI columns. |
+| KPI collection | One CSV per company, monthly or quarterly, plus `portfolio.yaml`. Standard columns and any number of company-specific KPI columns. |
+| Public-company data | `fetch-edgar` builds quarterly actuals from SEC XBRL company facts, with per-cell provenance. Built against fixtures only; never run live. |
 | Data validation | Missing months, duplicate periods, non-numeric cells, budget not covering actuals, files for unknown companies. All fail with a message naming the file and line. |
 | Actual vs budget vs prior year | Month and fiscal-year-to-date variance (absolute and %), month and LTM year-over-year growth. |
 | Credit metrics | LTM revenue and EBITDA, margin, net debt, net leverage, maximum-leverage and minimum-interest-cover tests with headroom (and an annualised, indicative figure when there are under twelve months), cash runway when cash is falling or EBITDA shows a burn. |
@@ -32,6 +33,7 @@ price paid and the price received.
 | Roll-up | Totals at 100%, ownership-weighted totals, flag counts by severity, companies ranked by where to look first. |
 | Reporting | One Markdown report and one JSON file with the same data. |
 | Deal modelling | Sources and uses, annual projection, per-tranche debt schedule with cash sweep, an optional revolver that funds cash shortfalls, exit value, IRR, MOIC, break-even exit multiple, two sensitivity grids, a five-part value-creation bridge. |
+| Scenario analysis | Named operating cases side by side, a year-by-year covenant projection with first breach year, EBITDA stress to covenant breach and to funding shortfall, entry multiple for a target IRR, debt capacity under a cover floor. |
 
 ## What it leaves out, and why
 
@@ -60,7 +62,8 @@ price paid and the price received.
   month it describes. The files hold one version of each month, so a report
   "as of" last December uses today's version of last December's numbers.
 - **Currency conversion and fiscal calendars other than whole months.**
-- **In the LBO:** quarterly periods, average-balance interest, PIK interest,
+- **In the LBO** (several of these are planned; see the README's "Not built
+  yet"): quarterly periods, average-balance interest, PIK interest,
   floating rates, capitalised fees, loss carry-forwards (NOLs), any cap on
   interest deductibility, a management pool or rollover, dividend recaps,
   exit costs, and for the revolver a borrowing base, clean-down or maturity.
@@ -111,3 +114,75 @@ price paid and the price received.
 - **An untestable covenant is flagged, not skipped.**
 - **Headroom defined once**: the percentage LTM EBITDA can fall before a
   covenant is breached, for both the leverage and the interest-cover test.
+
+## Research notes and what was adopted (second iteration)
+
+Sources were public: the SEC's "EDGAR Application Programming Interfaces"
+and "Accessing EDGAR Data" pages, and general public explanations of LBO
+modelling and leveraged-loan covenants. Nothing below is copied; it is my
+summary of what those sources describe and what I did with it.
+
+**SEC EDGAR.** `companyfacts` returns every concept a company has filed,
+`companyconcept` one concept, both keyed by a ten-digit zero-padded CIK; the
+ticker-to-CIK map is a separate JSON file whose accuracy the SEC does not
+guarantee. Automated access must declare a User-Agent with a contact and
+stay under a published ceiling of ten requests a second. The `frames` API
+picks one fact per company per calendar period (annual, quarterly or
+instant) from the filing that best fits, using 365 +/- 30 and 91 +/- 30 day
+windows. What changed in the plan:
+
+- I key periods by their start and end dates rather than `fy`/`fp`, because
+  those describe the filing, and the same period recurs as a comparative.
+- I deduplicate by latest `filed` myself instead of relying on `frame`,
+  because the choice behind `frame` is service-side and untestable offline;
+  the earlier value is kept as `restated_from` for the provenance file.
+- Q4 and cash-flow items need derivation from year-to-date facts, so that
+  became a core, heavily tested function rather than an edge case.
+- The quarter and year length windows follow the frames tolerances.
+- The rate limit defaults to half the ceiling, the contact is read only from
+  the environment, and responses are cached, because the fair-access page
+  asks for moderate volume and a declared identity.
+
+**LBO conventions.** Public tutorials describe average-balance interest
+(with an iterated circular reference), capitalised financing fees amortised
+over the loan life, exit fees, management rollover and option pools, PIK
+tranches, interest-deductibility caps (a percentage of EBITDA, with
+carry-forward of disallowed interest) and dated cash flows with an XIRR.
+This iteration adopted none of these into the engine: each is listed as not
+built. What it did adopt is the scenario layer those tutorials put on top of
+a base model: named cases, covenant projections, stress to breach, solving
+for price and sizing debt to a cover floor. They were preferred because they
+answer the questions a credit committee asks first and run on the existing,
+hand-verified engine without changing the base case.
+
+**Covenant practice.** Public descriptions of maintenance covenants: tests
+are usually quarterly on LTM figures, EBITDA is "adjusted" by add-backs the
+agreement lists, an equity cure lets the sponsor inject cash to fix a
+breach a limited number of times, and revolver-only "springing" covenants
+apply only when the facility is drawn above a threshold. Adopted: the LBO
+covenant projection uses the monitoring definitions and states that it is
+annual and on reported EBITDA. Quarterly LTM monitoring is now possible for
+companies that report quarterly. Add-backs, cures and springing tests are
+not built.
+
+**Monitoring products.** Public material for portfolio-monitoring software
+describes collection of financials and KPIs from portfolio companies,
+standardisation, dashboards and trend views, covenant tracking, fund
+roll-ups and valuation inputs. Adopted: quarterly reporting (public and many
+private companies report quarterly), and a provenance record for every
+imported figure, because an audit trail from a number back to its source is
+the part of those products that a file-based tool can reproduce honestly.
+
+### Design decisions added
+
+- **Quarterly rows are quarter-end months.** `Series.step` is 3; "twelve
+  months earlier" stays `shift(-12)`, LTM is four rows, and every
+  per-month figure (runway, miss streak, annualisation) is expressed in
+  months so thresholds mean the same for both frequencies.
+- **Missing stays missing in imported data.** A quarter without a required
+  metric ends the usable history rather than being filled; a missing D&A
+  tag gives operating income as EBITDA with a warning, because that errs
+  low rather than inventing a figure.
+- **Solves use closed forms where they exist** (entry multiple for a target
+  IRR) and bisection where they do not (stress to breach, debt capacity),
+  each checked by re-running the model at the answer.

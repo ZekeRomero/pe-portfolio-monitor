@@ -1,14 +1,19 @@
 # pe-portfolio-monitor
 
-A small private-equity toolkit in Python with two parts:
+A small private-equity toolkit in Python with three parts:
 
-1. **Portfolio monitoring.** Reads each portfolio company's monthly KPIs,
+1. **Portfolio monitoring.** Reads each portfolio company's monthly or quarterly KPIs,
    compares actuals with budget and the prior year, computes leverage and
    covenant headroom, and flags what an operating partner should look at.
 2. **An LBO returns model.** Sources and uses, operating projection, debt
    schedule with a revolver and a cash sweep, exit value, IRR and MOIC,
    break-even exit multiple, sensitivity tables and a value-creation bridge,
-   from one YAML deal file.
+   from one YAML deal file, with optional downside/upside cases, a
+   year-by-year covenant projection, stress-to-breach, solve-for-price and
+   debt capacity.
+3. **A public-company adapter** that builds quarterly actuals from SEC EDGAR
+   XBRL company facts, with a provenance file for every number. **It has
+   never been run against the live SEC service**; see Part 3.
 
 The only runtime dependency is PyYAML. CSV handling, dates, the IRR solver
 and all the maths use the standard library.
@@ -27,6 +32,9 @@ pip install -e ".[dev]"
 
 pe-monitor monitor examples/portfolio -o out
 pe-monitor lbo examples/deal.yaml -o out
+pe-monitor fetch-edgar --ticker EXWD --out out/exwd \
+    --company-facts tests/fixtures/edgar/companyfacts_fictional.json   # offline fixture
+pe-monitor monitor out/exwd -o out/exwd/report
 pytest
 ```
 
@@ -51,7 +59,16 @@ examples/portfolio/
   budget/<company id>.csv   period, revenue, ebitda, [matching KPI columns]
 ```
 
-`period` is `YYYY-MM`. A budget file is optional per company. Validation
+`period` is `YYYY-MM`. A budget file is optional per company.
+
+A company may set `frequency: quarterly` in `portfolio.yaml`. Its rows are
+then quarter ends labelled by the quarter's last month (`2025-03` is
+January-March), they must be three months apart and close a fiscal quarter,
+and `headcount` becomes optional (public filings rarely give it quarterly).
+LTM is the last four quarters, year-over-year compares with the same quarter
+a year earlier, runway is still in months (a quarter's cash fall / 3), and
+the EBITDA-miss streak counts months covered, so a 3-month threshold fires
+after one missed quarter. Validation
 rejects missing months, duplicate periods, non-numeric cells, a budget that
 does not cover every actual month, CSV files for companies not in
 `portfolio.yaml`, and unknown keys in the YAML.
@@ -250,6 +267,58 @@ that report:
 | Fees paid at close | -27.0 | -5.5% |
 | Total equity gain | 490.4 | 100.0% |
 
+### Scenarios, covenant projection and solves
+
+Three optional sections in the deal file (`scenarios`, `covenants`,
+`analysis`; see `examples/deal.yaml`) add a second report,
+`lbo_scenarios.md/.json`. Without them the output is exactly as before, and
+the base case is the same with or without them (a test checks this). From
+`pe-monitor lbo examples/deal.yaml -o out`:
+
+```text
+Scenarios: base IRR 17.5%, MOIC 2.24x; downside IRR -0.2%, MOIC 0.99x, first covenant breach year 1; upside IRR 21.8%, MOIC 2.68x
+Base case survives EBITDA up to 6.4% below plan in every year before a covenant breach.
+Base case survives EBITDA up to 52.3% below plan in every year before cash runs out.
+Entry multiple for a 20.0% IRR (exit multiple held): 9.51x.
+Debt capacity in the downside case with interest cover of at least 2.00x every year: 4.57x entry EBITDA (365.8), lowest cover 2.00x.
+```
+
+and in `lbo_scenarios.md`:
+
+| Year | EBITDA | Net debt | Net debt / EBITDA | Headroom | EBITDA / interest | Headroom | Status |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 77.5 | 411.9 | 5.31x | 11.5% | 1.90x | -5.0% | BREACH |
+| 2 | 63.8 | 398.1 | 6.24x | -4.0% | 1.63x | -22.7% | BREACH |
+| 3 | 66.3 | 385.2 | 5.81x | 3.2% | 1.75x | -14.5% | BREACH |
+| 4 | 70.3 | 369.6 | 5.26x | 12.4% | 1.91x | -5.0% | BREACH |
+| 5 | 74.4 | 350.2 | 4.71x | 21.6% | 2.09x | 4.4% | pass |
+
+(the downside case). Conventions:
+
+- **Cases** override operating assumptions only (growth, margin, capex, NWC,
+  D&A); price, debt and exit multiple stay fixed so the cases compare the
+  business, not the deal terms. A case that runs out of cash is shown with
+  its funding-shortfall message rather than dropped.
+- **Covenant projection** uses the monitoring definitions: net debt / EBITDA
+  at most the limit, EBITDA / interest at least the limit, headroom = the
+  share EBITDA could fall before the test fails. Interest includes the
+  revolver's undrawn fee. Tests are annual because the model is annual.
+- **Stress to breach** is a uniform EBITDA shortfall against plan in every
+  year (revenue, capex and working capital as planned), found by bisection
+  to 1e-6. An unfunded year counts as a covenant failure too. In the example
+  the 6.4% result equals year-1 cover headroom, as it should: year-1
+  interest is on opening balances and does not move with EBITDA.
+- **Solve for price** is closed form. With no interim cash flows, exit
+  proceeds do not depend on the price, so the equity that earns the target
+  is `proceeds / (1 + target) ^ years`, and sources = uses gives
+  `multiple = (equity + debt x (1 - financing fee %) - minimum cash) /
+  (EBITDA x (1 + transaction fee %))`. The exit multiple is held at its
+  input. Re-running the model at the solved multiple returns the target IRR.
+- **Debt capacity** scales every tranche in proportion and finds by
+  bisection the highest debt / entry EBITDA at which interest cover stays at
+  or above the floor in every year of the chosen case (default `downside`)
+  and cash never runs out, capped where sponsor equity would reach zero.
+
 ### Modelling conventions
 
 - **Periods and timing.** Annual. The deal closes at time 0; operating cash
@@ -346,9 +415,65 @@ use the closed form above) but is tested alongside it:
   inflows and outflows; or there are three or more non-zero flows and NPV
   neither crosses nor touches zero anywhere in that range.
 
+## Part 3: public-company data from SEC EDGAR
+
+> **Never run against the live SEC service.** It was written from the SEC's
+> public API documentation and tested only against a small hand-made
+> fixture (`tests/fixtures/edgar/`, a fictional company). The build sandbox
+> had no network access and no contact address to declare. Treat the first
+> live run as a test and check the provenance file against the filings.
+
+```bash
+export SEC_USER_AGENT="Your Name you@example.com"   # required for network use
+pe-monitor fetch-edgar --ticker ABCD --out out/abcd
+pe-monitor monitor out/abcd -o out/abcd/report
+```
+
+It writes `actuals/<ticker>.csv` (quarterly, USD millions: revenue, EBITDA,
+cash, total debt, interest expense, operating income, D&A),
+`portfolio.yaml` (a quarterly company with the fiscal year detected from the
+10-K) and `provenance/<ticker>.json`, which records for every cell the XBRL
+tag, accession numbers, forms, filing dates, whether it was reported or
+derived, and any value it restated. On the fixture:
+
+```text
+$ pe-monitor fetch-edgar --ticker EXWD --out out/exwd --company-facts tests/fixtures/edgar/companyfacts_fictional.json
+Example Widgets Corp (fictional fixture): 8 quarters, 2023-12 to 2025-09 (USD millions).
+$ pe-monitor monitor out/exwd -o out/exwd/report
+LTM revenue 620.0 (ownership-weighted 620.0), LTM EBITDA 150.0 (ownership-weighted 150.0)
+```
+
+How it treats the data:
+
+- **Fair access.** The User-Agent comes only from `SEC_USER_AGENT` (refused
+  without an `@`); it is never hard-coded, cached or written to any output,
+  and a test checks the outputs for it. Requests are spaced to 5 a second by
+  default (the SEC's published ceiling is 10, which the option cannot
+  exceed). Responses are cached in `.edgar_cache/` (gitignored) for 24 hours.
+  `--company-facts` and `--tickers-file` read saved JSON instead.
+- **Periods by date, not `fy`/`fp`.** Those fields describe the filing, so a
+  prior-year comparative carries the new year's `fy`.
+- **Duplicates and restatements.** For each start/end pair the latest-filed
+  fact wins; an earlier different value is kept as `restated_from`.
+- **Quarters.** Taken as reported when a ~3-month fact exists; otherwise
+  derived as a year-to-date figure less the previous one with the same start
+  (Q4 = full year less nine months; D&A usually exists only year to date),
+  or as the full year less three reported quarters. A quarter is never
+  derived across a missing one.
+- **Fiscal calendars.** 52/53-week period ends in the first seven days of a
+  month count as the previous month (2023-01-01 is December).
+- **Missing tags.** Each metric has a priority list of tags, chosen per
+  quarter (companies switch tags over time). Debt falls back to non-current
+  plus current. With no D&A tag, EBITDA is operating income alone and a
+  warning says so. Interest is dropped as a column if any quarter lacks it.
+  A required metric with no tag at all is an error; a gap keeps only the
+  latest contiguous run of quarters.
+- EBITDA is reported operating income + D&A, with no credit-agreement
+  add-backs.
+
 ## Tests
 
-`pytest` runs 263 tests in about a second and needs only PyYAML and pytest.
+`pytest` runs 317 tests in about a second and needs only PyYAML and pytest.
 The finance tests are hand-calculated cases rather than snapshots, for example:
 
 - An all-equity deal with flat EBITDA bought and sold at the same multiple
@@ -371,8 +496,20 @@ The finance tests are hand-calculated cases rather than snapshots, for example:
 - Every flag rule firing and not firing, every validation error, and the CLI
   exit codes.
 
-The example deal's result (MOIC, IRR and break-even multiple) was also
-reproduced with a separate throwaway script that does not import the package.
+- Quarterly monitoring: four-quarter LTM, fiscal-year YTD on quarters,
+  annualising by months covered, burn per month, the miss flag in quarters.
+- EDGAR parsing on the fixture: tag switch, YTD-only D&A, Q4 from the 10-K,
+  a 10-Q/A restatement, a restated balance, an 8-K ignored, debt from its
+  components; the rate limiter's spacing with a fake clock; the User-Agent
+  sent in the header and absent from every output file.
+- Scenarios: stress-to-breach, solve-for-price and debt capacity each on a
+  deal small enough to solve by hand (cover 20(1-h)/10 >= 1.5 gives 25%).
+
+The example deal's base, downside and upside results (equity, exit EBITDA,
+net debt, exit equity, MOIC, IRR, yearly leverage and cover) and the 20%-IRR
+entry multiple were reproduced to four decimals with a separate throwaway
+script that does not import the package and finds the multiple by brute-force
+bisection rather than the closed form.
 
 ## Layout
 
@@ -381,7 +518,8 @@ src/pe_monitor/
   cli.py  periods.py  formatting.py  serialise.py  errors.py
   monitoring/  loader.py  metrics.py  flags.py  rollup.py  pipeline.py  report.py
   lbo/         loader.py  models.py  engine.py  irr.py  returns.py
-               sensitivity.py  model.py  report.py
+               sensitivity.py  model.py  report.py  scenarios.py  scenario_report.py
+  edgar/       xbrl.py (parsing)  build.py (CSV + provenance)  client.py (network)
 tests/       one file per area, hand-calculated cases
 examples/    fictional portfolio (4 companies, 24 months each) and deal
              generate_examples.py rebuilds the CSV files deterministically
@@ -431,7 +569,24 @@ LBO:
 - No preferred equity.
 - No balance sheet: working capital is modelled only through its change, so
   there is no three-statement check.
-- One operating case per file; no scenario manager.
+- Scenario covenant tests are annual, on projected reported EBITDA.
+
+Planned but not built yet (each listed so nobody assumes it exists):
+
+- LBO options: average-balance interest with an iterated circularity,
+  capitalised and amortised transaction fees, exit fees, management rollover
+  and an option pool, PIK interest, an interest-deductibility cap with
+  carry-forwards and NOLs, interim dividends and recaps with dated cash flows
+  and an XIRR. The independent check therefore covers opening-balance
+  interest only.
+- Monitoring depth: quarterly covenant test dates with configurable EBITDA
+  add-backs, equity-cure tracking, direction-aware variance for cost KPIs,
+  excluding pre-acquisition months from since-entry metrics, trend
+  detection, and a since-entry value mark with fund gross MOIC.
+- A self-contained HTML report with hand-drawn SVG charts, and CSV export of
+  every table.
+- EDGAR: any run against the live service; non-USD filers, IFRS (`ifrs-full`)
+  taxonomies and 20-F/40-F filers; segment data.
 
 ## Licence
 

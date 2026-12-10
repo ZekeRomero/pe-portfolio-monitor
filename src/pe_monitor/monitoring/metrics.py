@@ -127,7 +127,8 @@ class CompanyMetrics:
     total_debt: float
     net_debt: float
     net_leverage: float | None
-    headcount: float
+    #: ``None`` for a quarterly file without a headcount column.
+    headcount: float | None
     headcount_yoy_growth: float | None
     covenants: tuple[CovenantTest, ...]
     cash_runway_months: float | None
@@ -137,8 +138,13 @@ class CompanyMetrics:
     cash_runway_basis: str | None
     cash_burn_months: int | None
     cash_burn_monthly: float | None
+    #: Consecutive *months* covered by rows that missed budget (a quarterly
+    #: miss counts as three), so one ``ebitda_miss_months`` threshold applies
+    #: to monthly and quarterly companies alike.
     ebitda_miss_streak: int | None
     custom_kpis: tuple[CustomKpi, ...]
+    #: Months each row covers: 1 (monthly) or 3 (quarterly).
+    period_months: int = 1
 
 
 def variance(actual: float, budget: float) -> Variance:
@@ -173,9 +179,11 @@ def ltm_sum(series: Series, column: str, period: Period) -> float | None:
     """Last-twelve-months total ending at ``period``.
 
     LTM removes seasonality and is the EBITDA definition credit agreements
-    test covenants on. ``None`` unless all twelve months are present.
+    test covenants on. ``None`` unless all twelve months are present. For
+    quarterly data the window is the last four quarters, which is how LTM is
+    built from public filings.
     """
-    values = series.window(column, period.shift(-(LTM_MONTHS - 1)), period)
+    values = series.window(column, period.shift(-(LTM_MONTHS - series.step)), period)
     return None if values is None else math.fsum(values)
 
 
@@ -185,7 +193,8 @@ def ytd_sum(series: Series, column: str, period: Period, fy_start_month: int) ->
     ``None`` when the data starts after the fiscal year opened, since a
     partial sum would understate the year to date.
     """
-    values = series.window(column, fiscal_year_start(period, fy_start_month), period)
+    first_row = fiscal_year_start(period, fy_start_month).shift(series.step - 1)
+    values = series.window(column, first_row, period)
     return None if values is None else math.fsum(values)
 
 
@@ -263,7 +272,7 @@ def cash_runway_months(cash: float, monthly_flows: Sequence[float]) -> float | N
 
 
 def estimate_cash_burn(
-    cash: Sequence[float], ebitda: Sequence[float], ltm_ebitda: float | None
+    cash: Sequence[float], ebitda: Sequence[float], ltm_ebitda: float | None, step: int = 1
 ) -> CashBurn | None:
     """Pick the burn measure for the runway figure, or ``None`` if nothing burns.
 
@@ -286,21 +295,26 @@ def estimate_cash_burn(
 
     EBITDA-based measures ignore capex, interest, tax and working capital, so
     the runway they give is usually too long.
+
+    With quarterly rows (``step`` = 3) the look-back is one quarter and every
+    burn is still expressed per month (quarterly figure / 3), so the runway is
+    in months whatever the reporting frequency.
     """
-    window = min(RUNWAY_LOOKBACK_MONTHS, len(cash) - 1)
+    lookback_rows = max(RUNWAY_LOOKBACK_MONTHS // step, 1)
+    window = min(lookback_rows, len(cash) - 1)
     if window >= 1:
         change = cash[-1] - cash[-1 - window]
         if change < 0:
-            return CashBurn(CASH_CHANGE, window, -change / window)
+            return CashBurn(CASH_CHANGE, window * step, -change / (window * step))
     if ltm_ebitda is not None:
         if ltm_ebitda < 0:
             return CashBurn(LTM_EBITDA, LTM_MONTHS, -ltm_ebitda / LTM_MONTHS)
         return None
-    recent = ebitda[-RUNWAY_LOOKBACK_MONTHS:]
+    recent = ebitda[-lookback_rows:]
     if recent:
-        average = math.fsum(recent) / len(recent)
+        average = math.fsum(recent) / (len(recent) * step)
         if average < 0:
-            return CashBurn(RECENT_EBITDA, len(recent), -average)
+            return CashBurn(RECENT_EBITDA, len(recent) * step, -average)
     return None
 
 
@@ -351,17 +365,18 @@ def _line_metrics(data: CompanyData, column: str, period: Period) -> LineMetrics
     )
 
 
-def annualised(values: Sequence[float]) -> float | None:
-    """``values`` scaled to twelve months: ``sum x 12 / len``.
+def annualised(values: Sequence[float], step: int = 1) -> float | None:
+    """``values`` scaled to twelve months: ``sum x 12 / (len x step)``.
 
     ``None`` with fewer than :data:`MIN_MONTHS_TO_ANNUALISE` months. The result
     assumes the months on file are typical of the year, which a seasonal
     business or a company still ramping up will not satisfy; it is an
     indication, never a substitute for the LTM figure.
     """
-    if len(values) < MIN_MONTHS_TO_ANNUALISE:
+    months = len(values) * step
+    if months < MIN_MONTHS_TO_ANNUALISE:
         return None
-    return math.fsum(values) * LTM_MONTHS / len(values)
+    return math.fsum(values) * LTM_MONTHS / months
 
 
 def _with_annualised(test: CovenantTest, months: int, indicative: CovenantTest | None) -> (
@@ -390,9 +405,9 @@ def _covenant_tests(data: CompanyData, period: Period, ltm_ebitda: float | None)
     indication; it never changes ``status`` and never counts as a breach.
     """
     covenants, actuals = data.company.covenants, data.actuals
-    months = len(actuals.periods)
+    months = len(actuals.periods) * actuals.step
     short_history = ltm_ebitda is None
-    annual_ebitda = annualised(actuals.columns["ebitda"]) if short_history else None
+    annual_ebitda = annualised(actuals.columns["ebitda"], actuals.step) if short_history else None
     tests = []
     if covenants.max_net_leverage is not None:
         debt = net_debt(actuals.columns["total_debt"][-1], actuals.columns["cash"][-1])
@@ -411,7 +426,7 @@ def _covenant_tests(data: CompanyData, period: Period, ltm_ebitda: float | None)
             indicative = (
                 None if annual_ebitda is None
                 else check_min_interest_cover(
-                    annual_ebitda, annualised(actuals.columns[INTEREST_COLUMN]),
+                    annual_ebitda, annualised(actuals.columns[INTEREST_COLUMN], actuals.step),
                     covenants.min_interest_cover,
                 )
             )
@@ -460,14 +475,16 @@ def compute_company_metrics(data: CompanyData) -> CompanyMetrics:
     cash = actuals.columns["cash"][-1]
     total_debt = actuals.columns["total_debt"][-1]
     debt = net_debt(total_debt, cash)
-    headcount = actuals.columns["headcount"][-1]
-    burn = estimate_cash_burn(actuals.columns["cash"], actuals.columns["ebitda"], ebitda.ltm)
+    headcount = actuals.columns["headcount"][-1] if actuals.has("headcount") else None
+    burn = estimate_cash_burn(
+        actuals.columns["cash"], actuals.columns["ebitda"], ebitda.ltm, actuals.step
+    )
 
     miss_streak = None
     if data.budget is not None:
         budget_ebitda = [data.budget.value("ebitda", p) for p in actuals.periods]
         # The loader guarantees a budget row for every actual month.
-        miss_streak = trailing_miss_streak(
+        miss_streak = actuals.step * trailing_miss_streak(
             actuals.columns["ebitda"],
             [value for value in budget_ebitda if value is not None],
             data.company.thresholds.ebitda_miss_pct,
@@ -475,7 +492,7 @@ def compute_company_metrics(data: CompanyData) -> CompanyMetrics:
 
     return CompanyMetrics(
         period=period,
-        months_of_data=len(actuals.periods),
+        months_of_data=len(actuals.periods) * actuals.step,
         has_budget=data.budget is not None,
         revenue=revenue,
         ebitda=ebitda,
@@ -490,8 +507,9 @@ def compute_company_metrics(data: CompanyData) -> CompanyMetrics:
         net_debt=debt,
         net_leverage=net_leverage(debt, ebitda.ltm),
         headcount=headcount,
-        headcount_yoy_growth=pct_change(
-            headcount, actuals.value("headcount", period.shift(-LTM_MONTHS))
+        headcount_yoy_growth=(
+            None if headcount is None
+            else pct_change(headcount, actuals.value("headcount", period.shift(-LTM_MONTHS)))
         ),
         covenants=_covenant_tests(data, period, ebitda.ltm),
         cash_runway_months=None if burn is None else max(cash, 0.0) / burn.monthly_burn,
@@ -500,4 +518,5 @@ def compute_company_metrics(data: CompanyData) -> CompanyMetrics:
         cash_burn_monthly=None if burn is None else burn.monthly_burn,
         ebitda_miss_streak=miss_streak,
         custom_kpis=_custom_kpis(data, period),
+        period_months=actuals.step,
     )

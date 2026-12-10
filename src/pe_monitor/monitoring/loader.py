@@ -24,8 +24,10 @@ import yaml
 
 from pe_monitor.errors import InputError
 from pe_monitor.monitoring.models import (
+    FREQUENCY_MONTHS,
     INTEREST_COLUMN,
     REQUIRED_ACTUAL_COLUMNS,
+    REQUIRED_QUARTERLY_ACTUAL_COLUMNS,
     REQUIRED_BUDGET_COLUMNS,
     Company,
     CompanyData,
@@ -44,6 +46,7 @@ _COMPANY_KEYS = {
     "entry_date",
     "ownership_pct",
     "fiscal_year_start_month",
+    "frequency",
     "covenants",
     "thresholds",
 }
@@ -68,7 +71,11 @@ def load_portfolio(data_dir: Path) -> Portfolio:
                 f"company {company.id!r} is in {PORTFOLIO_FILE} but has no "
                 f"actuals file (expected actuals/{company.id}.csv)"
             )
-        actuals = read_series(actual_files[company.id], REQUIRED_ACTUAL_COLUMNS)
+        step = FREQUENCY_MONTHS[company.frequency]
+        required = REQUIRED_ACTUAL_COLUMNS if step == 1 else REQUIRED_QUARTERLY_ACTUAL_COLUMNS
+        actuals = read_series(actual_files[company.id], required, step)
+        if step > 1:
+            _check_quarters_align(actual_files[company.id].name, actuals, company)
         if company.covenants.min_interest_cover is not None and not actuals.has(INTEREST_COLUMN):
             raise InputError(
                 f"{actual_files[company.id].name}: company {company.id!r} has a "
@@ -77,7 +84,7 @@ def load_portfolio(data_dir: Path) -> Portfolio:
             )
         budget = None
         if company.id in budget_files:
-            budget = read_series(budget_files[company.id], REQUIRED_BUDGET_COLUMNS)
+            budget = read_series(budget_files[company.id], REQUIRED_BUDGET_COLUMNS, step)
             _check_budget_covers_actuals(company.id, actuals, budget)
         loaded.append(CompanyData(company, actuals, budget))
 
@@ -90,11 +97,11 @@ def load_portfolio(data_dir: Path) -> Portfolio:
     )
 
 
-def read_series(path: Path, required_columns: tuple[str, ...]) -> Series:
-    """Read one monthly CSV into a :class:`Series`.
+def read_series(path: Path, required_columns: tuple[str, ...], step: int = 1) -> Series:
+    """Read one CSV into a :class:`Series` with rows ``step`` months apart.
 
     Rows may arrive in any order; they are sorted, then checked for duplicate
-    and missing months. Every column other than ``period`` must be numeric.
+    and missing periods. Every column other than ``period`` must be numeric.
     """
     with path.open(newline="", encoding="utf-8-sig") as handle:
         reader = csv.DictReader(handle)
@@ -119,11 +126,11 @@ def read_series(path: Path, required_columns: tuple[str, ...]) -> Series:
         raise InputError(f"{path.name}: no data rows")
 
     periods = sorted(rows)
-    _check_no_missing_months(path.name, periods)
+    _check_no_missing_months(path.name, periods, step)
     columns = {
         name: tuple(rows[period][i] for period in periods) for i, name in enumerate(value_columns)
     }
-    return Series(tuple(periods), columns)
+    return Series(tuple(periods), columns, step)
 
 
 def _parse_number(text: str | None, file_name: str, line_number: int, column: str) -> float:
@@ -139,12 +146,34 @@ def _parse_number(text: str | None, file_name: str, line_number: int, column: st
     return value
 
 
-def _check_no_missing_months(file_name: str, periods: list[Period]) -> None:
+def _check_no_missing_months(file_name: str, periods: list[Period], step: int = 1) -> None:
+    """Rows must be exactly ``step`` months apart with none missing."""
+    off_grid = [str(p) for p in periods if p.months_since(periods[0]) % step]
+    if off_grid:
+        raise InputError(
+            f"{file_name}: period(s) {', '.join(off_grid)} are not {step} months after the "
+            f"previous row; quarterly files label each quarter with its last month"
+        )
     present = set(periods)
-    expected = (periods[0].shift(i) for i in range(periods[-1].months_since(periods[0]) + 1))
+    span = periods[-1].months_since(periods[0])
+    expected = (periods[0].shift(i) for i in range(0, span + 1, step))
     missing = [str(period) for period in expected if period not in present]
     if missing:
-        raise InputError(f"{file_name}: missing month(s): {', '.join(missing)}")
+        noun = "month(s)" if step == 1 else "quarter(s)"
+        raise InputError(f"{file_name}: missing {noun}: {', '.join(missing)}")
+
+
+def _check_quarters_align(file_name: str, series: Series, company: Company) -> None:
+    """Quarter ends must close a fiscal quarter, so a fiscal year is four whole rows.
+
+    Without this a year-to-date sum would start part-way through a quarter.
+    """
+    first = series.periods[0]
+    if (first.month - company.fiscal_year_start_month + 1) % 3:
+        raise InputError(
+            f"{file_name}: quarterly period {first} does not end a fiscal quarter for a "
+            f"fiscal year starting in month {company.fiscal_year_start_month}"
+        )
 
 
 def _check_budget_covers_actuals(company_id: str, actuals: Series, budget: Series) -> None:
@@ -230,6 +259,13 @@ def _parse_company(entry: Any, base_thresholds: Thresholds) -> Company:
     if not isinstance(start_month, int) or not 1 <= start_month <= 12:
         raise InputError(f"{PORTFOLIO_FILE}: {where}: fiscal_year_start_month must be 1-12")
 
+    frequency = entry.get("frequency", "monthly")
+    if frequency not in FREQUENCY_MONTHS:
+        raise InputError(
+            f"{PORTFOLIO_FILE}: {where}: frequency must be one of "
+            f"{', '.join(FREQUENCY_MONTHS)}, got {frequency!r}"
+        )
+
     return Company(
         id=company_id,
         name=str(entry["name"]),
@@ -239,6 +275,7 @@ def _parse_company(entry: Any, base_thresholds: Thresholds) -> Company:
         fiscal_year_start_month=start_month,
         covenants=_parse_covenants(entry.get("covenants"), where),
         thresholds=_parse_thresholds(entry.get("thresholds"), base_thresholds, where),
+        frequency=frequency,
     )
 
 

@@ -18,3 +18,5 @@ env/
 .DS_Store
 # reports written by the CLI
 out/
+# SEC EDGAR responses cached by fetch-edgar
+.edgar_cache/

@@ -52,6 +52,48 @@ class SensitivitySpec:
     steps_each_side: int = 2
 
 
+#: Operating assumptions a named scenario may override, by ``Deal`` field.
+SCENARIO_FIELDS = ("revenue_growth", "ebitda_margin", "capex_pct", "nwc_pct", "da_pct")
+
+
+@dataclass(frozen=True)
+class Scenario:
+    """A named operating case: per-year overrides of the base assumptions.
+
+    Only operating assumptions change; price, debt and exit multiple stay as
+    in the base case, so the cases differ in what the business does, not in
+    how the deal is struck.
+    """
+
+    name: str
+    overrides: dict[str, tuple[float, ...]]
+
+
+@dataclass(frozen=True)
+class DealCovenants:
+    """Maintenance covenants projected year by year on the LBO schedule.
+
+    Same definitions as the monitoring side: net debt / EBITDA at most
+    ``max_net_leverage``; EBITDA / interest at least ``min_interest_cover``.
+    """
+
+    max_net_leverage: float | None = None
+    min_interest_cover: float | None = None
+
+
+@dataclass(frozen=True)
+class AnalysisSpec:
+    """Inputs for the scenario analysis; every field is optional."""
+
+    #: IRR the solve-for-price searches for.
+    target_irr: float | None = None
+    #: Interest-cover floor for the debt-capacity calculation (defaults to
+    #: the ``min_interest_cover`` covenant).
+    debt_capacity_min_cover: float | None = None
+    #: Case used for debt capacity; ``downside`` if that case exists, else base.
+    debt_capacity_case: str | None = None
+
+
 @dataclass(frozen=True)
 class Deal:
     """All assumptions for one transaction.
@@ -80,6 +122,10 @@ class Deal:
     unit: str = ""
     revolver: Revolver | None = None
     sensitivity: SensitivitySpec = field(default_factory=SensitivitySpec)
+    #: Optional named operating cases, run beside the base case.
+    scenarios: tuple[Scenario, ...] = ()
+    covenants: DealCovenants = field(default_factory=DealCovenants)
+    analysis: AnalysisSpec = field(default_factory=AnalysisSpec)
 
     @property
     def total_debt(self) -> float:
@@ -182,3 +228,32 @@ def validate_deal(deal: Deal) -> None:
     )
     for step_name in ("entry_multiple_step", "exit_multiple_step", "revenue_growth_step"):
         _require(getattr(deal.sensitivity, step_name) > 0, f"sensitivity {step_name} must be > 0")
+    _validate_analysis(deal)
+
+
+def _validate_analysis(deal: Deal) -> None:
+    names = [scenario.name for scenario in deal.scenarios]
+    _require(len(set(names)) == len(names), "scenarios: names must be unique")
+    _require("base" not in names, "scenarios: 'base' is the deal itself; choose another name")
+    for scenario in deal.scenarios:
+        for name, values in scenario.overrides.items():
+            _require(name in SCENARIO_FIELDS, f"scenario {scenario.name!r}: unknown field {name}")
+            _require(
+                len(values) >= deal.holding_period,
+                f"scenario {scenario.name!r}: {name} needs {deal.holding_period} values",
+            )
+    for name in ("max_net_leverage", "min_interest_cover"):
+        limit = getattr(deal.covenants, name)
+        _require(limit is None or limit > 0, f"covenants: {name} must be positive")
+    spec = deal.analysis
+    _require(
+        spec.target_irr is None or spec.target_irr > -1, "analysis: target_irr must be above -100%"
+    )
+    _require(
+        spec.debt_capacity_min_cover is None or spec.debt_capacity_min_cover > 0,
+        "analysis: debt_capacity_min_cover must be positive",
+    )
+    _require(
+        spec.debt_capacity_case in (None, "base", *names),
+        f"analysis: debt_capacity_case {spec.debt_capacity_case!r} is not a scenario",
+    )

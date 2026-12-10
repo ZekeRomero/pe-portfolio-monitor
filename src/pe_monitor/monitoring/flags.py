@@ -48,6 +48,15 @@ class Flag:
     message: str
 
 
+def _streak_text(months: int, period_months: int) -> str:
+    """``"4 consecutive months"``, or for quarterly data ``"2 consecutive quarters (6 months)"``."""
+    if period_months == 1:
+        return f"{months} consecutive months"
+    rows = months // period_months
+    noun = "quarter" if rows == 1 else "quarters"
+    return f"{rows} consecutive {noun} ({months} months)"
+
+
 def flag_ebitda_below_budget(metrics: CompanyMetrics, thresholds: Thresholds) -> Flag | None:
     """EBITDA short of budget by more than the threshold for N straight months."""
     streak = metrics.ebitda_miss_streak
@@ -57,14 +66,16 @@ def flag_ebitda_below_budget(metrics: CompanyMetrics, thresholds: Thresholds) ->
     detail = ""
     if latest is not None:
         detail = (
-            f" Latest month: {fmt_number(latest.actual)} against a budget of "
+            f" Latest {'month' if metrics.period_months == 1 else 'quarter'}: "
+            f"{fmt_number(latest.actual)} against a budget of "
             f"{fmt_number(latest.budget)} ({fmt_pct(latest.pct, signed=True)})."
         )
     return Flag(
         "ebitda_below_budget",
         Severity.WARNING,
         f"EBITDA has been more than {fmt_pct(thresholds.ebitda_miss_pct, 0)} below budget "
-        f"for {streak} consecutive months (threshold: {thresholds.ebitda_miss_months}).{detail}",
+        f"for {_streak_text(streak, metrics.period_months)} "
+        f"(threshold: {thresholds.ebitda_miss_months} months).{detail}",
     )
 
 

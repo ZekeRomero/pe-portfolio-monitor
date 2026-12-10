@@ -56,3 +56,23 @@ sensitivity:
   exit_multiple_step: 0.5
   revenue_growth_step: 0.01
   steps_each_side: 2
+
+# Optional scenario analysis (added later; the base case above is unchanged).
+# Named cases override operating assumptions only; price, debt and exit
+# multiple stay as above. Keys and list rules are those of `operations`.
+scenarios:
+  downside:                     # volume loss in year 2, slow recovery, margin squeeze
+    revenue_growth: [0.02, -0.08, 0.01, 0.03, 0.03]
+    ebitda_margin: [0.19, 0.17, 0.175, 0.18, 0.185]
+  upside:
+    revenue_growth: [0.08, 0.08, 0.07, 0.06, 0.05]
+    ebitda_margin: [0.21, 0.22, 0.225, 0.23, 0.23]
+
+# Maintenance covenants projected on each year of every case (annual tests).
+covenants:
+  max_net_leverage: 6.0         # net debt / EBITDA at most
+  min_interest_cover: 2.0       # EBITDA / interest at least
+
+analysis:
+  target_irr: 0.20              # solve for the entry multiple that earns this
+  debt_capacity_min_cover: 2.0  # debt capacity: cover floor in the downside case
