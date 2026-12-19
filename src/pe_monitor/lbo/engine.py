@@ -1,6 +1,6 @@
 """LBO mechanics: sources and uses, annual projection and the debt schedule.
 
-Conventions (also listed in the README):
+Conventions (also listed in docs/lbo-conventions.md):
 
 * Annual periods. The deal closes at time 0; every later cash flow falls at a
   year end.

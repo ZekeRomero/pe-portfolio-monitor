@@ -1,35 +1,57 @@
 # pe-portfolio-monitor
 
-A small private-equity toolkit in Python with three parts:
+[![tests](https://github.com/ZekeRomero/pe-portfolio-monitor/actions/workflows/tests.yml/badge.svg)](https://github.com/ZekeRomero/pe-portfolio-monitor/actions/workflows/tests.yml)
+![python](https://img.shields.io/badge/python-3.10%20%7C%203.12%20%7C%203.13-blue)
+[![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-1. **Portfolio monitoring.** Reads each portfolio company's monthly or quarterly KPIs,
-   compares actuals with budget and the prior year, computes leverage and
-   covenant headroom, and flags what an operating partner should look at.
-2. **An LBO returns model.** Sources and uses, operating projection, debt
-   schedule with a revolver and a cash sweep, exit value, IRR and MOIC,
-   break-even exit multiple, sensitivity tables and a value-creation bridge,
-   from one YAML deal file, with optional downside/upside cases, a
-   year-by-year covenant projection, stress-to-breach, solve-for-price and
-   debt capacity.
-3. **A public-company adapter** that builds quarterly actuals from SEC EDGAR
-   XBRL company facts, with a provenance file for every number. **It has
-   never been run against the live SEC service**; see Part 3.
+A command-line tool for the monthly portfolio review at a private equity fund
+or private credit lender. It reads each portfolio company's KPIs from CSV,
+compares them with budget and last year, tests leverage and interest-cover
+covenants, and ranks the companies by what needs a call. It also includes an
+LBO returns model driven by one YAML deal file, and an adapter that builds
+the same quarterly inputs for public companies from SEC EDGAR filings.
 
-The only runtime dependency is PyYAML. CSV handling, dates, the IRR solver
-and all the maths use the standard library.
+Plain Python with one dependency (PyYAML). All data in `examples/` is invented.
 
-**All data in this repository is invented.** The companies, the fund and the
-deal under `examples/` do not exist, and any resemblance to real businesses is
-coincidental. This is an educational tool and not investment advice; it is not
-affiliated with any commercial monitoring product. `docs/SPEC.md` explains
-what was built, what was left out and why.
+## Try it in a minute
 
-## Install and run
+No API keys and no network needed.
 
 ```bash
+git clone https://github.com/ZekeRomero/pe-portfolio-monitor && cd pe-portfolio-monitor
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 
+pe-monitor monitor examples/portfolio -o out   # 4 fictional companies, flags ranked
+pe-monitor lbo examples/deal.yaml -o out       # returns, sensitivities, downside case
+```
+
+Then open `out/monitoring_report.md` and `out/lbo_report.md`.
+
+## What it does
+
+1. **Portfolio monitoring.** Monthly or quarterly actuals against budget and
+   prior year, LTM and YTD, net leverage, covenant headroom, cash runway, and
+   eight flag rules (covenant breach, thin headroom, cash runway, EBITDA below
+   budget, margin compression, stale data, and others), rolled up to fund
+   level and ownership-weighted.
+2. **LBO returns model.** Sources and uses, an annual projection, a debt
+   schedule with a revolver and cash sweep, IRR and MOIC, break-even exit
+   multiple, sensitivity tables and a value-creation bridge. Optional
+   downside and upside cases, a yearly covenant projection, stress to breach,
+   solve for entry price and debt capacity.
+3. **SEC EDGAR adapter.** Builds quarterly actuals for a public company from
+   XBRL company facts, with a provenance file recording the source of every
+   number. Tested against a fixture only; **it has not yet been run against
+   the live SEC service** (see Part 3).
+
+This is an educational project, not investment advice, and not affiliated
+with any commercial monitoring product. [docs/SPEC.md](docs/SPEC.md)
+explains what was built, what was left out and why.
+
+## Commands
+
+```bash
 pe-monitor monitor examples/portfolio -o out
 pe-monitor lbo examples/deal.yaml -o out
 pe-monitor fetch-edgar --ticker EXWD --out out/exwd \
@@ -105,7 +127,7 @@ Flags: 1 critical, 4 warning, 1 info
    [info] No budget on file: variance to budget is not available and the EBITDA-below-budget rule was not evaluated.
 2. Fernhollow Logistics Group: worst severity warning (0 critical, 3 warning, 0 info)
    [warning] Covenant headroom is thin: Net debt / LTM EBITDA (max) is 3.44x against a limit of 3.75x. LTM EBITDA can fall 8.2% before a breach (threshold: 15%).
-   [warning] EBITDA has been more than 10% below budget for 6 consecutive months (threshold: 3). Latest month: 915.0 against a budget of 1,175.0 (-22.1%).
+   [warning] EBITDA has been more than 10% below budget for 6 consecutive months (threshold: 3 months). Latest month: 915.0 against a budget of 1,175.0 (-22.1%).
    [warning] LTM EBITDA margin has fallen 1.2 points year over year, from 14.0% to 12.8% (threshold: 1.0 points).
 3. Saltmarsh Brewing Collective: worst severity warning (0 critical, 1 warning, 0 info)
    [warning] Data is stale: the latest reported month is 2026-06, 5 months before the as-of month 2026-11 (allowed lag: 2 months). All figures for this company describe 2026-06.
@@ -321,106 +343,17 @@ and in `lbo_scenarios.md`:
 
 ### Modelling conventions
 
-- **Periods and timing.** Annual. The deal closes at time 0; operating cash
-  flows, debt service and the exit all fall at year ends. The sponsor has two
-  cash flows: equity in at time 0 and proceeds out at the end of the final
-  year. No interim dividends.
-- **Purchase price.** Entry EV = LTM EBITDA x entry multiple, on a cash-free,
-  debt-free basis. Minimum cash is funded at close as a use of funds.
-- **Fees.** Transaction fees are a percentage of EV and financing fees a
-  percentage of term debt raised. Both are paid at close and not capitalised.
-- **Equity.** Sponsor equity is the plug: total uses minus debt. Sources equal
-  uses by construction, and a deal where debt covers all uses is rejected.
-- **Debt amounts.** Each tranche is a fixed amount or a multiple of entry LTM
-  EBITDA. In the sensitivity tables the debt quantum stays fixed, so a higher
-  entry multiple is paid for with more equity.
-- **Interest.** Charged on each tranche's **opening** balance at a fixed rate,
-  paid in cash. This avoids the circular reference that average-balance
-  interest creates (interest depends on the sweep, which depends on interest)
-  and slightly overstates interest in years with large repayments.
-- **Mandatory amortisation.** A percentage of original principal each year,
-  capped at the outstanding balance.
-- **Revolver.** Optional (`revolver:` with `commitment`, `interest_rate` and
-  optionally `undrawn_fee_pct`). Undrawn at close and not a source of funds.
-  In a year where opening cash + free cash flow - mandatory amortisation is
-  below minimum cash, it is drawn by the difference, up to the unused
-  commitment. In a later year with cash above the minimum it is repaid first,
-  in full, before any term debt is swept. Interest is charged on its opening
-  drawn balance and the undrawn fee on its opening unused commitment, so
-  there is still no circular reference: a draw costs nothing in the year it
-  is made. A drawn balance is debt, in the leverage ratios and at exit.
-- **Cash never goes negative.** If the revolver is exhausted (or absent) the
-  shortfall is taken from the minimum-cash buffer and the report carries a
-  warning. If cash would end a year below zero the model stops with
-  `error: funding shortfall in year N: ...` (exit code 2) and produces no
-  returns; a sensitivity cell in that position shows n/a. Every draw,
-  below-minimum warning and shortfall states its cause from that year's
-  figures: negative free cash flow, free cash flow that does not cover
-  mandatory amortisation, or both.
-- **Cash sweep.** Excess cash = opening cash + free cash flow - mandatory
-  amortisation - minimum cash - revolver repayment. `cash_sweep_pct` of it
-  (default 100%) prepays tranches marked `cash_sweep: true` in seniority
-  order, each fully repaid before the next receives anything. A balance never
-  goes below zero; cash that cannot be swept accumulates on the balance sheet.
-- **Free cash flow.** Net income + D&A - capex - change in NWC, where the NWC
-  investment is a percentage of the change in revenue.
-- **Tax.** `tax_rate` x pre-tax profit when positive, otherwise zero. Interest
-  is deductible in full; losses are not carried forward.
-- **Exit.** Exit EV = final-year EBITDA x exit multiple, with no exit costs.
-  Exit equity = EV - debt (term debt and any drawn revolver) + cash. Sponsor
-  proceeds are floored at zero.
-- **Returns.** MOIC = proceeds / equity invested. With only two sponsor cash
-  flows the IRR has a closed form, `MOIC ** (1 / years) - 1`, and that is what
-  the model uses: nothing is searched for. A near-total loss therefore shows
-  its true rate (0.5% of the money back after one year is -99.5%), and -100%
-  appears only when proceeds are exactly zero, i.e. exit equity is zero or
-  negative.
-- **Break-even exit multiple.** `(equity invested + net debt at exit) / exit
-  EBITDA`: the lowest exit multiple at which MOIC is 1.0x. It does not depend
-  on the exit multiple assumed; n/a if exit EBITDA is not positive.
-- **Value-creation bridge.** Five items that sum to exit equity minus equity
-  invested:
-  revenue growth = change in revenue x entry margin x entry multiple;
-  margin expansion = change in margin x exit revenue x entry multiple;
-  multiple expansion = change in multiple x exit EBITDA;
-  net debt reduction = net debt at close - net debt at exit;
-  fees paid at close, negative, because they were funded with equity and
-  bought no enterprise value.
-  *Cross-term convention:* each later driver is valued on the exit level of
-  the earlier ones, so the revenue-times-margin cross term is in margin
-  expansion and the EBITDA-times-multiple cross term is in multiple
-  expansion. Other conventions exist; this one leaves no residual. The
-  "% of gain" column is left out, with a sentence saying so, when the total
-  gain is negative or under 1% of the equity invested, because shares of a
-  loss or of almost nothing are not meaningful.
-- **Numbers.** Binary floats summed with `math.fsum`, never rounded until a
-  figure is formatted for a report. The JSON output is unrounded.
-
-### The general IRR function
-
-`pe_monitor.lbo.irr.irr` takes any list of periodic cash flows and is not
-limited to two. It is not on the model's own path (the sponsor's two flows
-use the closed form above) but is tested alongside it:
-
-- Exactly two non-zero flows of opposite sign: the closed form, whatever the
-  size of the result.
-- Otherwise a scan of `1 + r` from 1e-12 to 1,001 (a rate from just above
-  -100% to +100,000% a period) for sign changes of NPV, refined by bisection,
-  plus a search for points where NPV touches zero without crossing it (a
-  double root such as `[-1, 2, -1]`, whose IRR is 0%). A touching point
-  counts when NPV there is within 1e-9 of the sum of the absolute discounted
-  flows.
-- If several rates solve the equation, the one nearest zero is returned.
-- It returns no result in exactly two cases: the flows are not a mix of
-  inflows and outflows; or there are three or more non-zero flows and NPV
-  neither crosses nor touches zero anywhere in that range.
+Annual periods; interest on opening balances (no circular reference); sponsor
+equity is the plug; a revolver draws below minimum cash and is repaid before
+the sweep; the sponsor IRR is the two-flow closed form `MOIC ** (1 / years) - 1`.
+The full list, and how the general-purpose `irr()` solver works, is in
+[docs/lbo-conventions.md](docs/lbo-conventions.md).
 
 ## Part 3: public-company data from SEC EDGAR
 
-> **Never run against the live SEC service.** It was written from the SEC's
-> public API documentation and tested only against a small hand-made
-> fixture (`tests/fixtures/edgar/`, a fictional company). The build sandbox
-> had no network access and no contact address to declare. Treat the first
+> **Not yet run against the live SEC service.** It was written from the
+> SEC's public API documentation and tested only against a small hand-made
+> fixture (`tests/fixtures/edgar/`, a fictional company). Treat the first
 > live run as a test and check the provenance file against the filings.
 
 ```bash
@@ -523,70 +456,16 @@ src/pe_monitor/
 tests/       one file per area, hand-calculated cases
 examples/    fictional portfolio (4 companies, 24 months each) and deal
              generate_examples.py rebuilds the CSV files deterministically
-docs/SPEC.md what the project covers and what it leaves out
+docs/        SPEC.md (scope), lbo-conventions.md, LIMITATIONS.md
 ```
 
-## Not built yet / simplifications
+## Limitations
 
-Monitoring:
-
-- Covenants use reported LTM EBITDA and are tested every month. Real credit
-  agreements define adjusted EBITDA, usually test quarterly and allow equity
-  cures. With under twelve months of data a covenant is not tested at all;
-  the annualised figure shown instead is an indication only.
-- The roll-up adds each company's latest LTM even when companies report
-  through different months, so the totals sum twelve-month windows with
-  different period ends and are not the portfolio's LTM at any one date. The
-  report says so, and the stale-data flag marks the laggards.
-- Cash runway uses the change in the cash balance when cash is falling, which
-  includes financing flows: a debt repayment counts as burn and a drawdown
-  can hide one. When it falls back to EBITDA it ignores capex, interest, tax
-  and working capital, so it overstates runway.
-- "As of" is a cut-off on the month of the data, not on when it was reported
-  or later restated: the files hold one version of each month.
-- No data collection workflow, no valuation marks, no fund-level IRR, no
-  charts, no LP report templates, no currency conversion.
-- A budget must cover every month of actuals; rolling forecasts and
-  re-budgets are not modelled.
-
-LBO:
-
-- Annual periods only; no mid-year convention or stub periods.
-- Interest on opening balances. Compared with the average-balance interest of
-  a full model, interest is higher in every year in which debt is repaid, so
-  the IRR here is slightly lower. A revolver draw, by the same rule, bears no
-  interest in the year it is made.
-- Interest is fully tax-deductible with no cap (no 30%-of-EBITDA style
-  limit), and losses create no carry-forward (no NOLs), so tax is overstated
-  after a loss-making year.
-- The sponsor IRR is a two-flow IRR: all equity in at close, all proceeds at
-  exit, no exit costs, no management pool or rollover diluting the sponsor,
-  no interim dividends or recaps.
-- The revolver has no borrowing base, no clean-down, no commitment fee at
-  close and no maturity; it is simply available up to its commitment.
-- No PIK or floating-rate debt, no interest income on cash, no OID or
-  prepayment premiums, and fees are not capitalised and amortised.
-- No preferred equity.
-- No balance sheet: working capital is modelled only through its change, so
-  there is no three-statement check.
-- Scenario covenant tests are annual, on projected reported EBITDA.
-
-Planned but not built yet (each listed so nobody assumes it exists):
-
-- LBO options: average-balance interest with an iterated circularity,
-  capitalised and amortised transaction fees, exit fees, management rollover
-  and an option pool, PIK interest, an interest-deductibility cap with
-  carry-forwards and NOLs, interim dividends and recaps with dated cash flows
-  and an XIRR. The independent check therefore covers opening-balance
-  interest only.
-- Monitoring depth: quarterly covenant test dates with configurable EBITDA
-  add-backs, equity-cure tracking, direction-aware variance for cost KPIs,
-  excluding pre-acquisition months from since-entry metrics, trend
-  detection, and a since-entry value mark with fund gross MOIC.
-- A self-contained HTML report with hand-drawn SVG charts, and CSV export of
-  every table.
-- EDGAR: any run against the live service; non-USD filers, IFRS (`ifrs-full`)
-  taxonomies and 20-F/40-F filers; segment data.
+The main ones: covenants use reported LTM EBITDA and are tested monthly (real
+agreements use adjusted EBITDA and usually test quarterly); the LBO is annual
+with no balance sheet, NOLs, PIK or management rollover; the EDGAR adapter has
+not been run against the live SEC service. The full list, and what is planned,
+is in [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
 
 ## Licence
 
