@@ -16,8 +16,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - run: pip install -e '.[dev]'
+      - run: pip install -e '.[dev]' ruff
+      - run: ruff check .
       - run: pytest
+      - name: README quickstart
+        run: |
+          pe-monitor monitor examples/portfolio -o out
+          pe-monitor lbo examples/deal.yaml -o out
+          test -s out/monitoring_report.md && test -s out/lbo_report.md
 
   secret-scan:
     runs-on: ubuntu-latest
