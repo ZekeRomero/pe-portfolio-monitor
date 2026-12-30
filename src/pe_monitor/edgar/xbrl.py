@@ -46,12 +46,8 @@ from typing import Any
 from pe_monitor.periods import Period
 
 ACCEPTED_FORMS = frozenset({"10-K", "10-Q", "10-K/A", "10-Q/A", "10-KT", "10-QT"})
-#: A quarter is 91 days +/- a margin for 52/53-week calendars and the
-#: occasional 14-week quarter; the same window the SEC's frames use.
 QUARTER_DAYS = (80, 100)
-#: A fiscal year is 365 days +/- 30 (the frames API uses the same tolerance).
 YEAR_DAYS = (335, 395)
-#: Period ends on or before this day of the month belong to the previous month.
 SPILLOVER_DAY = 7
 
 
@@ -85,7 +81,6 @@ class Sourced:
     accns: tuple[str, ...]
     forms: tuple[str, ...]
     filed: tuple[str, ...]
-    #: The earlier value of a fact that a later filing changed, if any.
     restated_from: float | None = None
 
 

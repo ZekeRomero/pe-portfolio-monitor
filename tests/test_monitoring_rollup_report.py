@@ -28,7 +28,6 @@ def _result():
 
 def test_rollup_totals_and_ownership_weighting():
     rollup = _result().rollup
-    # LTM revenue 1,200 and 2,400; LTM EBITDA 240 and 120. Newco has no LTM.
     assert rollup.total_ltm_revenue == 3600.0
     assert rollup.total_ltm_ebitda == 360.0
     assert rollup.weighted_ltm_revenue == pytest.approx(0.5 * 1200 + 0.8 * 2400)
@@ -37,7 +36,6 @@ def test_rollup_totals_and_ownership_weighting():
 
 
 def test_rollup_counts_flags_by_severity():
-    # Breach: net debt 950 / LTM EBITDA 120 = 7.9x against 5.0x. Nothing else fires.
     assert _result().rollup.flag_counts == {"critical": 1, "warning": 0, "info": 0}
 
 
@@ -53,7 +51,7 @@ def test_one_critical_outranks_several_warnings():
     many_warnings = make_data(
         name="Aardvark", revenue=100.0, ebitda=[20.0] * 12 + [15.0] * 12,
         budget={"revenue": 100.0, "ebitda": 20.0},
-    )  # budget miss and margin compression, and stale at the as-of below
+    )
     one_critical = make_data(name="Zebra", ebitda=-10.0, cash=30.0,
                              budget={"revenue": 100.0, "ebitda": -10.0})
     result = analyse_portfolio(
@@ -89,14 +87,14 @@ def test_json_carries_the_same_data_at_full_precision(tmp_path):
     assert data["rollup"]["total_ltm_revenue"] == 3600.0
     breach = data["companies"][1]
     assert breach["company"]["entry_date"] == "2023-01-01"
-    assert breach["metrics"]["net_leverage"] == 950 / 120  # unrounded
+    assert breach["metrics"]["net_leverage"] == 950 / 120
     assert breach["flags"][0]["severity"] == "critical"
     assert to_jsonable(result)["companies"][2]["metrics"]["revenue"]["ltm"] is None
 
 
 def test_as_of_precedence(data_dir):
     today = date(2030, 5, 17)
-    assert run_monitoring(data_dir, today=today).as_of == Period(2025, 1)  # from the file
+    assert run_monitoring(data_dir, today=today).as_of == Period(2025, 1)
     assert run_monitoring(data_dir, as_of=Period(2026, 3), today=today).as_of == Period(2026, 3)
     portfolio = Portfolio("Fund", "", None, ())
     assert resolve_as_of(None, portfolio, today) == Period(2030, 5)
@@ -105,13 +103,9 @@ def test_as_of_precedence(data_dir):
 def test_run_monitoring_end_to_end(data_dir):
     result = run_monitoring(data_dir)
     (item,) = result.companies
-    # Net debt 450 / LTM EBITDA 240 = 1.875x. EBITDA 20 vs budget 25 all year.
     assert item.metrics.net_leverage == pytest.approx(1.875)
     assert [flag.code for flag in item.flags] == ["ebitda_below_budget"]
     assert "12 consecutive months" in item.flags[0].message
-
-
-# --- as-of truncation -------------------------------------------------------
 
 
 def _ramp_portfolio():
@@ -127,11 +121,10 @@ def test_as_of_truncates_actuals_and_budget():
     result = analyse_portfolio(_ramp_portfolio(), Period(2025, 12))
     (item,) = result.companies
     metrics = item.metrics
-    # Dec 2025 is month 14: the ten later months must not reach any figure.
     assert metrics.period == Period(2025, 12)
     assert metrics.months_of_data == 14
     assert metrics.revenue.month == 14.0
-    assert metrics.revenue.ltm == sum(range(3, 15))  # months 3..14 = 102
+    assert metrics.revenue.ltm == sum(range(3, 15))
     assert metrics.ebitda.month_variance.budget == 140.0
     assert item.months_excluded == 10
     assert "stale_data" not in [flag.code for flag in item.flags]

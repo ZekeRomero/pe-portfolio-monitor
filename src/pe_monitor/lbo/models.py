@@ -7,7 +7,6 @@ from dataclasses import dataclass, field
 
 from pe_monitor.errors import InputError
 
-#: Label of the revolving facility in schedules and reports.
 REVOLVER_NAME = "Revolver"
 
 
@@ -52,7 +51,6 @@ class SensitivitySpec:
     steps_each_side: int = 2
 
 
-#: Operating assumptions a named scenario may override, by ``Deal`` field.
 SCENARIO_FIELDS = ("revenue_growth", "ebitda_margin", "capex_pct", "nwc_pct", "da_pct")
 
 
@@ -85,12 +83,8 @@ class DealCovenants:
 class AnalysisSpec:
     """Inputs for the scenario analysis; every field is optional."""
 
-    #: IRR the solve-for-price searches for.
     target_irr: float | None = None
-    #: Interest-cover floor for the debt-capacity calculation (defaults to
-    #: the ``min_interest_cover`` covenant).
     debt_capacity_min_cover: float | None = None
-    #: Case used for debt capacity; ``downside`` if that case exists, else base.
     debt_capacity_case: str | None = None
 
 
@@ -122,7 +116,6 @@ class Deal:
     unit: str = ""
     revolver: Revolver | None = None
     sensitivity: SensitivitySpec = field(default_factory=SensitivitySpec)
-    #: Optional named operating cases, run beside the base case.
     scenarios: tuple[Scenario, ...] = ()
     covenants: DealCovenants = field(default_factory=DealCovenants)
     analysis: AnalysisSpec = field(default_factory=AnalysisSpec)

@@ -34,7 +34,6 @@ from dataclasses import dataclass
 from pe_monitor.errors import FundingShortfall, InputError
 from pe_monitor.lbo.models import Deal, Tranche
 
-#: Differences smaller than this are float noise, not a real shortfall.
 BALANCE_TOLERANCE = 1e-9
 
 
@@ -100,11 +99,9 @@ class YearResult:
     opening_cash: float
     closing_cash: float
     tranches: tuple[TrancheYear, ...]
-    #: ``None`` when the deal has no revolver.
     revolver: RevolverYear | None
     revolver_draw: float
     revolver_repayment: float
-    #: Term debt plus the drawn revolver.
     total_debt: float
     net_debt: float
     debt_to_ebitda: float | None
@@ -197,7 +194,6 @@ def _tranche_years(
             interest=opening * tranche.interest_rate,
             mandatory=payment,
             sweep=sweep,
-            # Guards against a -1e-13 balance from float subtraction.
             closing=max(opening - payment - sweep, 0.0),
         )
         for tranche, opening, payment, sweep in zip(tranches, openings, scheduled, sweeps)
@@ -308,7 +304,7 @@ def project(deal: Deal) -> tuple[YearResult, ...]:
         rows = _tranche_years(tranches, balances, scheduled, sweep_cash)
         sweep_total = math.fsum(row.sweep for row in rows)
         if draw > 0 and draw == -excess_cash:
-            closing_cash = deal.minimum_cash  # exactly restored; avoids a 1e-15 residue
+            closing_cash = deal.minimum_cash
         else:
             closing_cash = max(cash_before_revolver + draw - repayment - sweep_total, 0.0)
         closing_drawn = max(drawn + draw - repayment, 0.0)

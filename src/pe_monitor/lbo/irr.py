@@ -23,20 +23,11 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
-#: Numerical search range for ``1 + r``: a rate from -99.9999999999% to
-#: +100,000% a period. The lower bound is a factor of 1e-12 rather than 0
-#: because the grid is logarithmic; nothing an investor would distinguish from
-#: a total loss lies below it.
 _MIN_GROWTH_FACTOR = 1e-12
 _MAX_GROWTH_FACTOR = 1001.0
 _GRID_POINTS = 2400
 _BISECTION_STEPS = 200
 _MINIMISATION_STEPS = 120
-#: A minimum of |NPV| counts as a root when it is below this fraction of the
-#: sum of the absolute discounted flows at that rate. Golden-section search
-#: locates a double root to about 1e-8, where NPV is around 1e-16 of that sum,
-#: so 1e-9 leaves a wide margin for float noise while still rejecting curves
-#: that merely pass close to zero.
 TANGENT_TOLERANCE = 1e-9
 _GOLDEN = (math.sqrt(5) - 1) / 2
 

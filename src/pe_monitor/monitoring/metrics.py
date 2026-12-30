@@ -21,17 +21,10 @@ from pe_monitor.monitoring.models import (
 from pe_monitor.periods import Period, fiscal_year_start
 
 LTM_MONTHS = 12
-#: Months over which the recent change in cash (or, with a short history,
-#: recent EBITDA) is averaged to estimate the burn rate. One month is too
-#: noisy (a single bad month would imply a crisis); three smooths it while
-#: still reacting within a quarter.
 RUNWAY_LOOKBACK_MONTHS = 3
-#: Fewest months of history that are annualised for an indicative covenant
-#: figure. One or two months x 12 or x 6 is noise, not an estimate.
 MIN_MONTHS_TO_ANNUALISE = 3
 
 PASS, BREACH, NOT_TESTED = "pass", "breach", "not_tested"
-#: Burn measures, in the order they are tried (see :func:`estimate_cash_burn`).
 CASH_CHANGE, LTM_EBITDA, RECENT_EBITDA = "cash_change", "ltm_ebitda", "recent_ebitda"
 
 
@@ -74,13 +67,7 @@ class CovenantTest:
     actual: float | None
     headroom: float | None
     status: str
-    #: Months of history on file; set when the test could not be run on LTM
-    #: figures because there are fewer than twelve.
     months_used: int | None = None
-    #: Indicative result from the available months scaled to a year (sum x
-    #: 12 / months). Only set for an untested covenant with at least
-    #: :data:`MIN_MONTHS_TO_ANNUALISE` months. It is **not** the covenant test:
-    #: ``status`` stays ``not_tested``.
     annualised_actual: float | None = None
     annualised_headroom: float | None = None
     annualised_status: str | None = None
@@ -127,23 +114,15 @@ class CompanyMetrics:
     total_debt: float
     net_debt: float
     net_leverage: float | None
-    #: ``None`` for a quarterly file without a headcount column.
     headcount: float | None
     headcount_yoy_growth: float | None
     covenants: tuple[CovenantTest, ...]
     cash_runway_months: float | None
-    #: Which measure the runway rests on (``cash_change``, ``ltm_ebitda`` or
-    #: ``recent_ebitda``), the months it covers and the monthly burn; all
-    #: ``None`` when no measure shows a burn.
     cash_runway_basis: str | None
     cash_burn_months: int | None
     cash_burn_monthly: float | None
-    #: Consecutive *months* covered by rows that missed budget (a quarterly
-    #: miss counts as three), so one ``ebitda_miss_months`` threshold applies
-    #: to monthly and quarterly companies alike.
     ebitda_miss_streak: int | None
     custom_kpis: tuple[CustomKpi, ...]
-    #: Months each row covers: 1 (monthly) or 3 (quarterly).
     period_months: int = 1
 
 
@@ -483,7 +462,6 @@ def compute_company_metrics(data: CompanyData) -> CompanyMetrics:
     miss_streak = None
     if data.budget is not None:
         budget_ebitda = [data.budget.value("ebitda", p) for p in actuals.periods]
-        # The loader guarantees a budget row for every actual month.
         miss_streak = actuals.step * trailing_miss_streak(
             actuals.columns["ebitda"],
             [value for value in budget_ebitda if value is not None],

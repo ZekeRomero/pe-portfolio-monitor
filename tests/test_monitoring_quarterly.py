@@ -61,29 +61,23 @@ def test_series_index_only_matches_quarter_ends() -> None:
 
 
 def test_ltm_is_last_four_quarters() -> None:
-    # 10 + 20 + 30 + 40 = 100; the quarter before (5) is outside the window.
     series = quarterly("2023-12", 5, ebitda=[5, 10, 20, 30, 40])
     assert ltm_sum(series, "ebitda", Period(2024, 12)) == pytest.approx(100.0)
-    # Only three quarters end on or before 2024-09 after 2023-12: not an LTM.
     assert ltm_sum(series, "ebitda", Period(2024, 6)) is None
 
 
 def test_ytd_on_quarters_respects_fiscal_year() -> None:
-    # Fiscal year opens in July: FY quarters end 09, 12, 03, 06.
     series = quarterly("2024-09", 4, revenue=[10, 20, 30, 40])
     assert ytd_sum(series, "revenue", Period(2025, 3), fy_start_month=7) == pytest.approx(60.0)
-    # Calendar year: 2025 YTD at 2025-03 is just Q1 = 30.
     assert ytd_sum(series, "revenue", Period(2025, 3), fy_start_month=1) == pytest.approx(30.0)
 
 
 def test_annualised_counts_months_not_rows() -> None:
-    # Two quarters = 6 months: (10 + 20) x 12 / 6 = 60.
     assert annualised([10.0, 20.0], step=3) == pytest.approx(60.0)
     assert annualised([10.0], step=3) == pytest.approx(40.0)
 
 
 def test_cash_burn_per_month_from_quarters() -> None:
-    # Cash 90 -> 60 over one quarter: burn 30 / 3 = 10 a month.
     burn = estimate_cash_burn([90.0, 60.0], [5.0, 5.0], None, step=3)
     assert burn is not None
     assert burn.basis == CASH_CHANGE
@@ -100,18 +94,15 @@ def test_quarterly_metrics_and_miss_flag() -> None:
     budget = quarterly("2024-03", 8, revenue=[100.0] * 8, ebitda=[20.0] * 8)
     data = CompanyData(company(covenants=Covenants(max_net_leverage=4.0)), actuals, budget)
     metrics = compute_company_metrics(data)
-    # LTM EBITDA = 20 + 20 + 15 + 15 = 70; net debt 250; leverage 250 / 70.
     assert metrics.ebitda.ltm == pytest.approx(70.0)
     assert metrics.net_leverage == pytest.approx(250 / 70)
     assert metrics.months_of_data == 24
     assert metrics.headcount is None
-    # Two quarters 25% below budget = six months of misses.
     assert metrics.ebitda_miss_streak == 6
     assert metrics.period_months == 3
     flag = flag_ebitda_below_budget(metrics, Thresholds())
     assert flag is not None
     assert "2 consecutive quarters (6 months)" in flag.message
-    # YoY growth compares with the same quarter a year earlier: 15 / 20 - 1.
     assert metrics.ebitda.yoy_growth == pytest.approx(-0.25)
 
 

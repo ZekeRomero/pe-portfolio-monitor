@@ -34,7 +34,6 @@ _TOP_KEYS = {
     "covenants",
     "analysis",
 }
-#: Scenario keys use the same names as the ``operations`` section.
 _SCENARIO_KEYS = {
     "revenue_growth": "revenue_growth",
     "ebitda_margin": "ebitda_margin",

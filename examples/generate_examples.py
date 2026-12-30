@@ -74,7 +74,6 @@ def fernhollow_logistics() -> None:
     for i, label in enumerate(labels):
         plan_revenue = 7400 * 1.004**i * (1 + 0.04 * math.sin(2 * math.pi * (i + 2) / 12))
         revenue = plan_revenue * (1 - 0.001 * i) * (1 + 0.008 * math.sin(i * 2.3))
-        # Gentle drift for fifteen months, then a sharper slide.
         margin = 0.142 - 0.0004 * i - 0.0025 * max(0, i - 15)
         ebitda = revenue * margin
         plan_ebitda = plan_revenue * 0.142

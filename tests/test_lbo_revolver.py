@@ -32,8 +32,6 @@ def test_revolver_draws_to_restore_minimum_cash_and_is_repaid_before_the_sweep()
     result = run_lbo(revolver_deal())
     one, two, three = result.years
 
-    # Year 1: interest 6.0 on the loan + 0.2 undrawn fee (1% of 20). Cash flow
-    # 5 - 6.2 = -1.2, amortisation 6: 7.2 short, all of it drawn.
     assert one.interest == pytest.approx(6.2)
     assert one.free_cash_flow == pytest.approx(-1.2)
     assert one.revolver.undrawn_fee == pytest.approx(0.2)
@@ -43,8 +41,6 @@ def test_revolver_draws_to_restore_minimum_cash_and_is_repaid_before_the_sweep()
     assert one.tranches[0].closing == pytest.approx(54.0)
     assert one.total_debt == pytest.approx(61.2)
 
-    # Year 2: interest 5.4 + 8% x 7.2 = 0.576 + 1% x 12.8 unused = 0.128 -> 6.104.
-    # Cash flow 13.896 less 6 leaves 7.896: 7.2 repays the revolver, 0.696 is swept.
     assert two.revolver.interest == pytest.approx(0.576)
     assert two.revolver.undrawn_fee == pytest.approx(0.128)
     assert two.interest == pytest.approx(6.104)
@@ -53,17 +49,14 @@ def test_revolver_draws_to_restore_minimum_cash_and_is_repaid_before_the_sweep()
     assert two.cash_sweep == pytest.approx(0.696)
     assert two.tranches[0].closing == pytest.approx(47.304)
 
-    # Year 3: interest 4.7304 + 0.2 fee; cash flow 15.0696, 6 scheduled, 9.0696 swept.
     assert three.tranches[0].closing == pytest.approx(32.2344)
     assert three.revolver_draw == 0.0
 
-    # Exit at 10 x 20 = 200 less 32.2344 of debt, on 140 of equity.
     assert result.returns.exit_equity == pytest.approx(167.7656)
     assert result.returns.moic == pytest.approx(167.7656 / 140)
 
 
 def test_revolver_interest_is_on_the_opening_balance():
-    # The 7.2 drawn at the end of year 1 costs nothing in year 1.
     assert run_lbo(revolver_deal()).years[0].revolver.interest == 0.0
 
 
@@ -75,7 +68,6 @@ def test_draw_is_reported_with_its_actual_cause():
 
 
 def test_drawn_revolver_counts_as_debt_at_exit():
-    # Two bad years. Year 2: interest 6.104, cash flow -1.104, 6 scheduled: draw 7.104.
     result = run_lbo(
         revolver_deal(holding_period=2, ebitda_margin=(0.05, 0.05), exit_multiple=20.0)
     )
@@ -87,7 +79,6 @@ def test_drawn_revolver_counts_as_debt_at_exit():
 
 def test_revolver_is_repaid_in_full_even_with_a_partial_sweep():
     two = run_lbo(revolver_deal(cash_sweep_pct=0.5)).years[1]
-    # Excess 7.896: the revolver takes 7.2 first, then half of the 0.696 left is swept.
     assert two.revolver_repayment == pytest.approx(7.2)
     assert two.cash_sweep == pytest.approx(0.348)
     assert two.closing_cash == pytest.approx(0.348)
@@ -95,7 +86,6 @@ def test_revolver_is_repaid_in_full_even_with_a_partial_sweep():
 
 def test_exhausted_revolver_is_a_funding_shortfall():
     deal = revolver_deal(revolver=Revolver(commitment=5.0, interest_rate=0.08))
-    # Year 1 needs 7.0 (cash flow -1.0, amortisation 6.0) and only 5.0 is available.
     with pytest.raises(FundingShortfall, match="funding shortfall in year 1") as excinfo:
         run_lbo(deal)
     message = str(excinfo.value)
@@ -109,7 +99,6 @@ def test_minimum_cash_absorbs_what_the_revolver_cannot_and_the_report_says_so():
     )
     result = run_lbo(deal)
     one, two, _ = result.years
-    # Year 1: 3 - 1 - 6 = -4, i.e. 7 under the minimum; 5 drawn leaves cash of 1.
     assert one.revolver_draw == pytest.approx(5.0)
     assert one.closing_cash == pytest.approx(1.0)
     assert any(
@@ -117,8 +106,6 @@ def test_minimum_cash_absorbs_what_the_revolver_cannot_and_the_report_says_so():
         and "the revolver is fully drawn" in warning
         for warning in result.warnings
     )
-    # Year 2: interest 5.4 + 0.4; 1 + 14.2 - 6 = 9.2, 6.2 above the minimum:
-    # 5 repays the revolver, 1.2 is swept and cash is back at 3.
     assert two.revolver_repayment == pytest.approx(5.0)
     assert two.cash_sweep == pytest.approx(1.2)
     assert two.closing_cash == pytest.approx(3.0)

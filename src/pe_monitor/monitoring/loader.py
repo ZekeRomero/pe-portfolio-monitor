@@ -336,7 +336,6 @@ def _parse_thresholds(raw: Any, base: Thresholds, where: str) -> Thresholds:
 
 
 def _number(value: Any, where: str) -> float:
-    # bool is a subclass of int; "ownership_pct: true" should not pass as 1.
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         raise InputError(f"{PORTFOLIO_FILE}: {where} must be a number, got {value!r}")
     return float(value)

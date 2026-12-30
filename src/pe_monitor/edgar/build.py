@@ -57,8 +57,6 @@ BALANCE_TAGS: dict[str, tuple[str, ...]] = {
     ),
     "total_debt": ("LongTermDebt",),
 }
-#: When no total-debt tag is filed, debt = non-current + current portion,
-#: both at the same date (either current-portion tag).
 DEBT_COMPONENTS = ("LongTermDebtNoncurrent", ("LongTermDebtCurrent", "DebtCurrent"))
 REQUIRED = ("revenue", "operating_income", "cash", "total_debt")
 CSV_COLUMNS = (

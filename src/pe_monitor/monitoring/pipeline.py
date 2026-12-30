@@ -24,8 +24,6 @@ class MonitoringResult:
     as_of: Period
     companies: tuple[CompanyResult, ...]
     rollup: Rollup
-    #: Names of companies whose first reported month is after ``as_of``; they
-    #: have nothing to show at that date and are left out of ``companies``.
     not_yet_reporting: tuple[str, ...] = ()
 
 
