@@ -35,7 +35,6 @@ class Severity(str, Enum):
     INFO = "info"
 
 
-#: Most to least severe; used for ordering flags and ranking companies.
 SEVERITY_ORDER = (Severity.CRITICAL, Severity.WARNING, Severity.INFO)
 
 
@@ -98,7 +97,6 @@ def _flag_covenant_not_tested(test: CovenantTest) -> Flag:
     if test.annualised_status is not None and months is not None:
         verdict = "would breach" if test.annualised_status == BREACH else "would pass"
         if test.annualised_actual is None:
-            # Leverage on non-positive EBITDA, or cover with no interest charge.
             result = f"no ratio can be stated, and the test {verdict}"
         else:
             result = (
@@ -255,5 +253,4 @@ def evaluate_flags(metrics: CompanyMetrics, thresholds: Thresholds, as_of: Perio
         flag_no_budget(metrics),
     ]
     fired = [flag for flag in candidates if flag is not None]
-    # sorted() is stable, so rules keep their listed order within a severity.
     return tuple(sorted(fired, key=lambda flag: SEVERITY_ORDER.index(flag.severity)))

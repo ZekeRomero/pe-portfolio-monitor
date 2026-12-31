@@ -11,7 +11,6 @@ from pe_monitor.lbo.models import Deal, validate_deal
 from pe_monitor.lbo.returns import Returns, compute_returns
 
 
-#: Axis units, so a renderer knows whether 9.5 is "9.5x" or 0.01 is "+1.0%".
 MULTIPLE, GROWTH_SHIFT = "multiple", "growth_shift"
 
 

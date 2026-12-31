@@ -8,12 +8,7 @@ from dataclasses import dataclass
 from pe_monitor.lbo.engine import SourcesAndUses, YearResult
 from pe_monitor.lbo.models import Deal
 
-#: IRR reported when the sponsor gets nothing back: the whole stake is lost.
 TOTAL_LOSS_IRR = -1.0
-#: The bridge's "% of gain" column is only shown when the total gain is at
-#: least this fraction of the equity invested. Below that (and for any loss)
-#: the shares are ratios to a denominator near zero or of the wrong sign:
-#: figures such as "-2,400% of gain" that say nothing.
 MIN_GAIN_FOR_SHARES = 0.01
 
 
@@ -33,8 +28,6 @@ class Returns:
     cash_flows: tuple[float, ...]
     moic: float
     irr: float
-    #: Lowest exit multiple at which the sponsor gets its money back (1.0x
-    #: MOIC); ``None`` when exit EBITDA is not positive.
     breakeven_exit_multiple: float | None
 
 
@@ -54,8 +47,6 @@ class Bridge:
     net_debt_reduction: float
     fees: float
     total_gain: float
-    #: False when the gain is negative or too close to zero for each piece's
-    #: share of it to mean anything (see :data:`MIN_GAIN_FOR_SHARES`).
     shares_meaningful: bool
 
 

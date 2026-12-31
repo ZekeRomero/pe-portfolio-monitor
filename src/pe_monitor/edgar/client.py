@@ -33,7 +33,6 @@ USER_AGENT_ENV = "SEC_USER_AGENT"
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 COMPANY_FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
 DEFAULT_CACHE_DIR = Path(".edgar_cache")
-#: Half the SEC's published ceiling of ten requests a second.
 DEFAULT_REQUESTS_PER_SECOND = 5.0
 MAX_REQUESTS_PER_SECOND = 10.0
 

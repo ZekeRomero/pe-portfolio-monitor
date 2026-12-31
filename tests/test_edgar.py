@@ -54,8 +54,6 @@ def doc(**tags: list[dict[str, Any]]) -> dict[str, Any]:
             "facts": {"us-gaap": {t: {"units": {"USD": e}} for t, e in tags.items()}}}
 
 
-# --- xbrl parsing -----------------------------------------------------------
-
 def test_period_label_moves_first_week_ends_to_previous_month() -> None:
     assert period_label(date(2024, 9, 28)) == Period(2024, 9)
     assert period_label(date(2023, 1, 1)) == Period(2022, 12)
@@ -73,12 +71,11 @@ def test_read_facts_ignores_other_forms_and_missing_tags() -> None:
 def test_latest_filing_wins_and_records_restatement() -> None:
     data = doc(Revenues=[
         fact("2024-01-01", "2024-03-31", 100, filed="2024-05-01", accn="1"),
-        fact("2024-01-01", "2024-03-31", 100, filed="2025-05-01", accn="2"),  # comparative
+        fact("2024-01-01", "2024-03-31", 100, filed="2025-05-01", accn="2"),
         fact("2024-01-01", "2024-03-31", 97, filed="2024-06-01", form="10-Q/A", accn="3"),
     ])
     latest = latest_by_period(read_facts(data, "Revenues"))
     item = latest[(date(2024, 1, 1), date(2024, 3, 31))]
-    # Latest filed (2025-05-01) says 100; it replaced the amended 97.
     assert item.fact.value == 100
     assert item.fact.accn == "2"
     assert item.restated_from == 97
@@ -91,7 +88,6 @@ def test_unchanged_duplicate_is_not_a_restatement() -> None:
 
 
 def test_quarters_derived_from_year_to_date() -> None:
-    # YTD only: 5, 11, 18, full year 26 -> quarters 5, 6, 7, 8.
     s = "2024-01-01"
     data = doc(DA=[fact(s, "2024-03-31", 5), fact(s, "2024-06-30", 11),
                    fact(s, "2024-09-30", 18), fact(s, "2024-12-31", 26, form="10-K")])
@@ -105,7 +101,6 @@ def test_direct_quarter_preferred_over_derivation() -> None:
     s = "2024-01-01"
     data = doc(R=[fact(s, "2024-03-31", 10), fact(s, "2024-06-30", 25),
                   fact("2024-04-01", "2024-06-30", 14)])
-    # Direct Q2 = 14 wins over YTD difference 25 - 10 = 15.
     assert quarterly_flows(read_facts(data, "R"))[Period(2024, 6)].value == 14
 
 
@@ -128,28 +123,19 @@ def test_fiscal_year_end_from_10k(facts: dict[str, Any]) -> None:
     assert fiscal_year_end_month(read_facts(facts, "OperatingIncomeLoss")) == 9
 
 
-# --- build ------------------------------------------------------------------
-
 def test_fixture_build_hand_checked(facts: dict[str, Any]) -> None:
     build = build_quarterly(facts, "exwd")
     rows = {row["period"]: row for row in build.rows}
     assert list(rows) == ["2023-12", "2024-03", "2024-06", "2024-09",
                           "2024-12", "2025-03", "2025-06", "2025-09"]
-    # Q4 FY2024 revenue: 460 (10-K) - 330 (nine-month YTD) under the old tag.
     assert rows["2024-09"]["revenue"] == pytest.approx(130)
-    # Q1 FY2025: 10-Q/A restated 140 to 138.
     assert rows["2024-12"]["revenue"] == pytest.approx(138)
     assert build.provenance["2024-12"]["revenue"]["restated_from"] == pytest.approx(140)
-    # Q4 FY2025: 620 - 448 = 172.
     assert rows["2025-09"]["revenue"] == pytest.approx(172)
-    # EBITDA = operating income 34 + D&A (26 - 19 = 7) = 41.
     assert rows["2025-09"]["ebitda"] == pytest.approx(41)
-    # Cash at 2024-09 restated in the next 10-K from 65 to 66.
     assert rows["2024-09"]["cash"] == pytest.approx(66)
-    # 2025-03 debt has no LongTermDebt tag: 260 non-current + 15 current.
     assert rows["2025-03"]["total_debt"] == pytest.approx(275)
     assert build.provenance["2025-03"]["total_debt"]["method"].startswith("sum of")
-    # Interest Q4 FY2025: 14 - 3 x 3.5 = 3.5.
     assert rows["2025-09"]["interest_expense"] == pytest.approx(3.5)
     assert build.fiscal_year_start_month == 10
     assert build.warnings == []
@@ -196,8 +182,6 @@ def test_latest_contiguous_stops_at_gap() -> None:
     assert latest_contiguous([]) == []
 
 
-# --- client -----------------------------------------------------------------
-
 def test_user_agent_only_from_environment() -> None:
     assert user_agent_from_env({"SEC_USER_AGENT": FAKE_AGENT}) == FAKE_AGENT
     with pytest.raises(InputError, match="SEC_USER_AGENT"):
@@ -219,7 +203,6 @@ def test_rate_limiter_spaces_calls() -> None:
     limiter.wait()
     now[0] += 0.05
     limiter.wait()
-    # 0.2 s interval: second call waits 0.2; third, 0.05 s later, waits 0.15.
     assert slept == pytest.approx([0.2, 0.15])
     with pytest.raises(InputError, match="published ceiling"):
         RateLimiter(11.0)
@@ -251,7 +234,7 @@ def test_client_sends_declared_agent_and_caches(tmp_path: Path) -> None:
                          RateLimiter(10.0, sleep=lambda s: None), opener=opener)
     assert client.get_json("https://example.invalid/x.json", "x.json") == {"ok": 1}
     assert client.get_json("https://example.invalid/x.json", "x.json") == {"ok": 1}
-    assert len(requests) == 1  # second call served from cache
+    assert len(requests) == 1
     assert requests[0].get_header("User-agent") == FAKE_AGENT
     assert FAKE_AGENT not in (tmp_path / "cache" / "x.json").read_text()
 
@@ -289,8 +272,6 @@ def test_cik_lookup() -> None:
         cik_for_ticker(tickers, "NOPE")
 
 
-# --- outputs and CLI ----------------------------------------------------------
-
 def test_outputs_never_contain_user_agent(tmp_path: Path, facts: dict[str, Any],
                                          monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SEC_USER_AGENT", FAKE_AGENT)
@@ -307,10 +288,8 @@ def test_cli_offline_build_feeds_monitor(tmp_path: Path) -> None:
                  "--company-facts", str(FACTS_FILE)]) == 0
     result = run_monitoring(out)
     metrics = result.companies[0].metrics
-    # LTM to 2025-09: revenue 138 + 150 + 160 + 172; EBITDA 34 + 36 + 39 + 41.
     assert metrics.revenue.ltm == pytest.approx(620)
     assert metrics.ebitda.ltm == pytest.approx(150)
-    # Net leverage (265 - 85) / 150 = 1.2.
     assert metrics.net_leverage == pytest.approx(1.2)
 
 

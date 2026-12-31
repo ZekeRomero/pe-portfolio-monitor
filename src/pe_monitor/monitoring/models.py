@@ -7,16 +7,10 @@ from datetime import date
 
 from pe_monitor.periods import Period
 
-#: Columns every actuals file must carry.
 REQUIRED_ACTUAL_COLUMNS = ("revenue", "ebitda", "cash", "total_debt", "headcount")
-#: A budget is only compared on the P&L lines, so only these are compulsory.
 REQUIRED_BUDGET_COLUMNS = ("revenue", "ebitda")
-#: Optional actuals column; compulsory once an interest-cover covenant is set.
 INTEREST_COLUMN = "interest_expense"
-#: Quarterly files (typically built from public filings, which rarely give a
-#: quarterly headcount) may leave out ``headcount``.
 REQUIRED_QUARTERLY_ACTUAL_COLUMNS = ("revenue", "ebitda", "cash", "total_debt")
-#: Reporting frequencies and the number of months each row covers.
 FREQUENCY_MONTHS = {"monthly": 1, "quarterly": 3}
 
 
@@ -54,11 +48,10 @@ class Company:
     name: str
     sector: str
     entry_date: date
-    ownership: float  # fraction of equity held by the fund, 0-1
+    ownership: float
     fiscal_year_start_month: int
     covenants: Covenants
     thresholds: Thresholds
-    #: ``monthly`` or ``quarterly`` (see :data:`FREQUENCY_MONTHS`).
     frequency: str = "monthly"
 
 

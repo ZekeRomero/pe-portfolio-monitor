@@ -62,15 +62,16 @@ price paid and the price received.
   month it describes. The files hold one version of each month, so a report
   "as of" last December uses today's version of last December's numbers.
 - **Currency conversion and fiscal calendars other than whole months.**
-- **In the LBO** (several of these are planned; see the README's "Not built
-  yet"): quarterly periods, average-balance interest, PIK interest,
+- **In the LBO** (several of these are planned; see
+  [LIMITATIONS.md](LIMITATIONS.md)): quarterly periods, average-balance interest, PIK interest,
   floating rates, capitalised fees, loss carry-forwards (NOLs), any cap on
   interest deductibility, a management pool or rollover, dividend recaps,
   exit costs, and for the revolver a borrowing base, clean-down or maturity.
   Each is a real feature of real models; each was left out so that every
   number in the output can be checked by hand, which is the point of the
-  test suite. The README lists the conventions that were chosen instead and,
-  under "simplifications", which way each one moves the result.
+  test suite. [lbo-conventions.md](lbo-conventions.md) lists the conventions chosen
+  instead, and [LIMITATIONS.md](LIMITATIONS.md) which way each one moves the
+  result.
 
 ## Design decisions
 

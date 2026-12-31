@@ -16,15 +16,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - run: pip install -e '.[dev]'
+      - run: pip install -e '.[dev]' ruff
+      - run: ruff check .
       - run: pytest
+      - name: README quickstart
+        run: |
+          pe-monitor monitor examples/portfolio -o out
+          pe-monitor lbo examples/deal.yaml -o out
+          test -s out/monitoring_report.md && test -s out/lbo_report.md
 
   secret-scan:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0          # scan the full history, not just the last commit
+          fetch-depth: 0
       - uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

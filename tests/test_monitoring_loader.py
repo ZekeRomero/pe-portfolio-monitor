@@ -188,6 +188,6 @@ def test_thresholds_merge_defaults_then_company(data_dir):
         "sector: Testing\n    thresholds:\n      stale_after_months: 1",
     )
     thresholds = load_portfolio(data_dir).companies[0].company.thresholds
-    assert thresholds.ebitda_miss_pct == 0.05  # from defaults
-    assert thresholds.stale_after_months == 1  # company override wins
-    assert thresholds.covenant_headroom_pct == 0.15  # built-in default
+    assert thresholds.ebitda_miss_pct == 0.05
+    assert thresholds.stale_after_months == 1
+    assert thresholds.covenant_headroom_pct == 0.15

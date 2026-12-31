@@ -38,11 +38,9 @@ def levered(**overrides: object) -> object:
 
 
 def test_leverage_and_cover_tests_hand_checked() -> None:
-    # 400 / 100 = 4.0x against 5.0x: headroom (5 - 4) / 5 = 20%.
     assert leverage_test(400, 100, 5.0) == pytest.approx((4.0, 0.2, False))
     assert leverage_test(10, 0, 5.0) == (None, None, True)
     assert leverage_test(-5, 0, 5.0) == (None, None, False)
-    # 100 / 40 = 2.5x against 2.0x: headroom (2.5 - 2) / 2.5 = 20%.
     assert cover_test(100, 40, 2.0) == pytest.approx((2.5, 0.2, False))
     assert cover_test(100, 0, 2.0) == (None, None, False)
     assert cover_test(30, 20, 2.0)[2] is True
@@ -52,17 +50,14 @@ def test_covenant_projection_by_year() -> None:
     deal = levered()
     years = run_lbo(deal).years
     rows = covenant_projection(years, DealCovenants(max_net_leverage=5.0, min_interest_cover=1.5))
-    # Year 1: cash 0 + FCF (20 - 10) = 10; net debt 90; 90 / 20 = 4.5x. Cover 20 / 10 = 2x.
     assert rows[0].net_leverage == pytest.approx(4.5)
     assert rows[0].interest_cover == pytest.approx(2.0)
     assert rows[0].cover_headroom == pytest.approx(0.25)
-    # Year 3: net debt 100 - 30 = 70 -> 3.5x.
     assert rows[2].net_leverage == pytest.approx(3.5)
     assert not any(row.breach for row in rows)
 
 
 def test_stress_to_covenant_breach_hand_checked() -> None:
-    # Cover = 20 (1 - h) / 10 >= 1.5  <=>  h <= 25%.
     deal = levered(covenants=DealCovenants(min_interest_cover=1.5))
     decline = max_ebitda_decline(deal, fails_covenants)
     assert decline == pytest.approx(0.25, abs=1e-5)
@@ -71,24 +66,21 @@ def test_stress_to_covenant_breach_hand_checked() -> None:
 
 
 def test_stress_to_funding_shortfall_hand_checked() -> None:
-    # No cash at close: FCF = 20 (1 - h) - 10 must not be negative, so h <= 50%.
     decline = max_ebitda_decline(levered(), fails_funding)
     assert decline == pytest.approx(0.5, abs=1e-5)
 
 
 def test_stress_returns_zero_when_plan_fails_and_none_when_nothing_fails() -> None:
-    tight = levered(covenants=DealCovenants(min_interest_cover=3.0))  # cover 2x < 3x
+    tight = levered(covenants=DealCovenants(min_interest_cover=3.0))
     assert max_ebitda_decline(tight, fails_covenants) == 0.0
-    assert max_ebitda_decline(make_deal(), fails_funding) is None  # no debt, no costs
+    assert max_ebitda_decline(make_deal(), fails_funding) is None
 
 
 def test_entry_multiple_for_target_irr_hand_checked() -> None:
     deal = levered()
     proceeds = run_lbo(deal).returns.sponsor_proceeds
-    # Exit EV 200, net debt 100 - 50 cash = 50: proceeds 150.
     assert proceeds == pytest.approx(150.0)
     multiple = entry_multiple_for_irr(deal, 0.10, proceeds)
-    # Equity = 150 / 1.1^5 = 93.1382; M = (93.1382 + 100) / 20 = 9.65691.
     assert multiple == pytest.approx((150 / 1.1**5 + 100) / 20)
     assert multiple == pytest.approx(9.65691, abs=1e-5)
     assert run_lbo(replace(deal, entry_multiple=multiple)).returns.irr == pytest.approx(0.10)
@@ -104,7 +96,6 @@ def test_entry_multiple_with_fees_round_trips() -> None:
 
 
 def test_debt_capacity_hand_checked() -> None:
-    # Cover = 20 / (10% x 20 L) >= 2  <=>  L <= 5.0x (debt 100).
     deal = levered()
     capacity = debt_capacity(deal, "base", deal, 2.0)
     assert capacity is not None
@@ -117,7 +108,7 @@ def test_debt_capacity_hand_checked() -> None:
 def test_cases_side_by_side_and_shortfall_reported() -> None:
     deal = levered(
         scenarios=(
-            Scenario("downside", {"ebitda_margin": (0.04,) * 5}),  # EBITDA 4 < interest 10
+            Scenario("downside", {"ebitda_margin": (0.04,) * 5}),
             Scenario("upside", {"revenue_growth": (0.10,) * 5}),
         ),
         covenants=DealCovenants(min_interest_cover=1.5),
@@ -133,7 +124,6 @@ def test_cases_side_by_side_and_shortfall_reported() -> None:
 
 
 def test_first_breach_year() -> None:
-    # Margin falls to 0.14 in year 3: EBITDA 14, cover 1.4x < 1.5x.
     deal = levered(
         scenarios=(Scenario("downside", {"ebitda_margin": (0.2, 0.2, 0.14, 0.2, 0.2)}),),
         covenants=DealCovenants(min_interest_cover=1.5),
@@ -152,8 +142,6 @@ def test_example_deal_analysis_cross_checks() -> None:
     deal = load_deal(EXAMPLE)
     analysis = run_scenario_analysis(deal)
     base = analysis.cases[0]
-    # Year-1 interest is on opening balances, so it does not move with EBITDA:
-    # the stress to breach equals year-1 cover headroom.
     assert analysis.max_ebitda_decline_covenant == pytest.approx(
         base.covenant_years[0].cover_headroom, abs=1e-5
     )

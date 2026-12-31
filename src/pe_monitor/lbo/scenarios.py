@@ -43,8 +43,6 @@ from pe_monitor.lbo.models import Deal, DealCovenants, Scenario
 
 BASE_CASE = "base"
 DOWNSIDE_CASE = "downside"
-#: Bisection stops when the bracket is narrower than this (0.0001% of EBITDA,
-#: or 0.000001x of leverage): far below anything a reader would act on.
 SOLVE_TOLERANCE = 1e-6
 _MAX_BISECTION_STEPS = 200
 
@@ -86,9 +84,6 @@ class DebtCapacity:
     min_cover: float
     max_leverage: float
     max_debt: float
-    #: Lowest yearly interest cover at that leverage (equals the floor when
-    #: the floor binds; higher when the limit came from the funding test or
-    #: the equity-cannot-be-negative bound).
     binding_cover: float | None
 
 
@@ -96,9 +91,6 @@ class DebtCapacity:
 class ScenarioAnalysis:
     cases: tuple[CaseResult, ...]
     covenants: DealCovenants
-    #: Largest uniform EBITDA shortfall (0-1) the base case takes before a
-    #: covenant breach / a funding shortfall; ``None`` when even zero EBITDA
-    #: does not cause one, 0.0 when the plan itself fails.
     max_ebitda_decline_covenant: float | None
     max_ebitda_decline_funding: float | None
     target_irr: float | None

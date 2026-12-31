@@ -16,9 +16,8 @@ def test_loads_deal_and_resolves_ebitda_multiple(deal_file):
     deal = load_deal(deal_file)
     senior, junior = deal.ordered_tranches
     assert (senior.name, senior.amount, senior.cash_sweep) == ("Senior", 300.0, True)
-    # 2.0x EBITDA of 100; cash_sweep defaults to false, amortisation to zero.
     assert (junior.amount, junior.cash_sweep, junior.amortisation_pct) == (200.0, False, 0.0)
-    assert deal.revenue_growth == (0.0, 0.0, 0.0)  # scalar applied to every year
+    assert deal.revenue_growth == (0.0, 0.0, 0.0)
     assert deal.holding_period == 3
 
 
@@ -88,13 +87,12 @@ def test_markdown_report_sections_and_figures(deal_file):
 def test_summary_shows_returns_and_a_sensitivity_grid(deal_file):
     summary = render_summary(run_lbo(load_deal(deal_file)))
     assert "MOIC" in summary and "IRR" in summary
-    assert "7.0x" in summary and "9.0x" in summary  # default +/- 1.0x axis around 8.0x
+    assert "7.0x" in summary and "9.0x" in summary
 
 
 def test_report_shows_breakeven_exit_multiple_and_five_part_bridge(deal_file):
     result = run_lbo(load_deal(deal_file))
     markdown = render_markdown(result)
-    # Fixture deal: equity 300, exit net debt 347.74, EBITDA 100: 647.74 / 100.
     assert "| Break-even exit multiple (1.00x MOIC) | 6.48x |" in markdown
     assert "break-even exit multiple 6.48x" in render_summary(result)
     for label in ("Revenue growth", "Margin expansion", "Multiple expansion",

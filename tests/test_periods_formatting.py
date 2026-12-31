@@ -33,14 +33,13 @@ def test_periods_sort_chronologically():
 def test_fiscal_year_start_calendar_and_april_year():
     assert fiscal_year_start(Period(2025, 6), 1) == Period(2025, 1)
     assert fiscal_year_start(Period(2025, 6), 4) == Period(2025, 4)
-    # February belongs to the fiscal year that opened the previous April.
     assert fiscal_year_start(Period(2025, 2), 4) == Period(2024, 4)
 
 
 def test_formatting_rounds_only_for_display():
     assert fmt_number(1234.567) == "1,234.6"
     assert fmt_number(None) == "n/a"
-    assert fmt_number(-0.04) == "0.0"  # no "-0.0"
+    assert fmt_number(-0.04) == "0.0"
     assert fmt_pct(0.1487) == "14.9%"
     assert fmt_pct(0.05, signed=True) == "+5.0%"
     assert fmt_pct(-0.05, signed=True) == "-5.0%"

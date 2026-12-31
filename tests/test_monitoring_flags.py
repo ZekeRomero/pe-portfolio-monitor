@@ -63,7 +63,6 @@ def test_covenant_breach_is_critical():
 
 
 def test_covenant_thin_headroom_is_a_warning():
-    # 4.5x against 5.0x leaves 10% headroom, under the 15% default.
     flag = flag_covenant(check_max_net_leverage(450.0, 100.0, 5.0), DEFAULTS)
     assert flag.code == "covenant_headroom"
     assert flag.severity is Severity.WARNING
@@ -75,7 +74,7 @@ def test_covenant_with_ample_headroom_is_quiet():
 
 
 def test_covenant_headroom_threshold_is_configurable():
-    test = check_max_net_leverage(400.0, 100.0, 5.0)  # 20% headroom
+    test = check_max_net_leverage(400.0, 100.0, 5.0)
     assert flag_covenant(test, replace(DEFAULTS, covenant_headroom_pct=0.25)) is not None
 
 
@@ -83,7 +82,6 @@ def test_interest_cover_breach_and_untested():
     assert flag_covenant(check_min_interest_cover(70.0, 40.0, 2.0), DEFAULTS).code == (
         "covenant_breach"
     )
-    # An untestable covenant used to pass in silence; it now raises a warning.
     untested = flag_covenant(check_min_interest_cover(None, 40.0, 2.0), DEFAULTS)
     assert (untested.code, untested.severity) == ("covenant_not_tested", Severity.WARNING)
 
@@ -166,15 +164,10 @@ def test_healthy_company_raises_nothing():
     data = make_data(
         budget={"revenue": 100.0, "ebitda": 20.0}, covenants=Covenants(max_net_leverage=3.0)
     )
-    # Net debt 150 / LTM EBITDA 240 = 0.63x against 3.0x.
     assert evaluate_flags(compute_company_metrics(data), DEFAULTS, Period(2026, 1)) == ()
 
 
-# --- review fixes: covenants that cannot be tested --------------------------
-
-
 def test_untested_covenant_raises_a_warning_with_an_annualised_figure():
-    # Eight months of EBITDA at 20 = 160, annualised x 12/8 = 240. Net debt 290 - 50 = 240.
     data = make_data(months=8, total_debt=290.0, covenants=Covenants(max_net_leverage=4.0))
     metrics = compute_company_metrics(data)
     (test,) = metrics.covenants
@@ -193,7 +186,6 @@ def test_untested_covenant_raises_a_warning_with_an_annualised_figure():
 def test_annualised_figure_that_would_breach_says_so():
     data = make_data(months=8, total_debt=1250.0, covenants=Covenants(max_net_leverage=4.0))
     flag = flag_covenant(compute_company_metrics(data).covenants[0], DEFAULTS)
-    # Net debt 1,200 / annualised EBITDA 240 = 5.0x against 4.0x.
     assert flag.code == "covenant_not_tested"
     assert "5.00x" in flag.message and "would breach" in flag.message
 
@@ -208,7 +200,6 @@ def test_too_little_history_to_annualise_still_warns():
 
 
 def test_annualised_interest_cover():
-    # Six months: EBITDA 120 and interest 30, both x 2: cover 4.0x against 2.0x.
     data = make_data(months=6, interest_expense=5.0, covenants=Covenants(min_interest_cover=2.0))
     test = compute_company_metrics(data).covenants[0]
     assert test.status == "not_tested"
@@ -216,11 +207,7 @@ def test_annualised_interest_cover():
     assert test.annualised_headroom == 0.5
 
 
-# --- review fixes: cash runway ----------------------------------------------
-
-
 def test_runway_quiet_when_only_the_recent_average_is_negative():
-    # LTM EBITDA is 9 x 10 - 30 = 60 and the latest month is +30; cash is not falling.
     ebitda = [10.0] * 21 + [-30.0, -30.0, 30.0]
     metrics = compute_company_metrics(make_data(ebitda=ebitda, cash=50.0))
     assert metrics.ebitda.ltm == 60.0
@@ -229,7 +216,6 @@ def test_runway_quiet_when_only_the_recent_average_is_negative():
 
 
 def test_runway_fires_on_negative_ltm_despite_three_good_months():
-    # LTM EBITDA is 9 x -100 + 3 = -897, i.e. 74.75 a month against cash of 50.
     ebitda = [-100.0] * 21 + [1.0, 1.0, 1.0]
     metrics = compute_company_metrics(make_data(ebitda=ebitda, cash=50.0))
     assert metrics.ebitda.ltm == -897.0
@@ -242,7 +228,6 @@ def test_runway_fires_on_negative_ltm_despite_three_good_months():
 
 
 def test_runway_prefers_the_actual_fall_in_cash():
-    # EBITDA says -10 a month, but cash fell 110 -> 50 over three months: 20 a month.
     cash = [200.0] * 20 + [110.0, 90.0, 70.0, 50.0]
     metrics = compute_company_metrics(make_data(ebitda=-10.0, cash=cash))
     assert metrics.cash_runway_basis == "cash_change"
@@ -254,7 +239,6 @@ def test_runway_prefers_the_actual_fall_in_cash():
 
 
 def test_runway_on_falling_cash_even_when_ebitda_is_positive():
-    # Profitable on paper, but capex and debt service are draining 15 a month.
     cash = [200.0] * 20 + [75.0, 60.0, 45.0, 30.0]
     metrics = compute_company_metrics(make_data(ebitda=10.0, cash=cash))
     assert metrics.cash_runway_months == 2.0
